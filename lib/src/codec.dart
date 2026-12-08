@@ -31,6 +31,12 @@ class Im4Codec {
   static const int _opBits = 4;
   static const int _modeBits = 2;
 
+  /// Mode value that opens the extended header: the real mode (2 bits), then
+  /// the palette profile minus [_firstExtendedProfile] as a compact uint.
+  static const int _extendedHeaderMode = 3;
+  static const int _profileBits = 4;
+  static const int _firstExtendedProfile = 16;
+
   static const List<int> _deltaWidths = <int>[3, 4, 5, 6];
   static final Map<_V4RasterLayerEncodeCacheKey, _V4RasterLayerEncodeCacheValue>
   _rasterLayerEncodeCache =
@@ -145,9 +151,17 @@ class Im4Codec {
     final profileColorBits = _profileColorBits(document.paletteProfile);
     final mode = _effectiveObjectMode(document);
 
-    writer
-      ..writeBits(mode.index, _modeBits)
-      ..writeBits(document.paletteProfile.index, 4);
+    final profileIndex = document.paletteProfile.index;
+    if (profileIndex < _firstExtendedProfile) {
+      writer
+        ..writeBits(mode.index, _modeBits)
+        ..writeBits(profileIndex, _profileBits);
+    } else {
+      writer
+        ..writeBits(_extendedHeaderMode, _modeBits)
+        ..writeBits(mode.index, _modeBits)
+        ..writeCompactUint(profileIndex - _firstExtendedProfile);
+    }
     _writeDimensions(writer, document.width, document.height);
 
     final defaultBackgroundColor = _defaultBackgroundColorForDocument(document);
@@ -335,7 +349,9 @@ class Im4Codec {
     _V4BitReader reader, {
     required void Function(int contentBits) onEnd,
   }) {
-    final modeIndex = reader.readBits(_modeBits);
+    var modeIndex = reader.readBits(_modeBits);
+    final extendedHeader = modeIndex == _extendedHeaderMode;
+    if (extendedHeader) modeIndex = reader.readBits(_modeBits);
     final mode = Im4Mode.values[modeIndex];
     if (!_isObjectMode(mode)) {
       throw const Im4UnsupportedFormatException(
@@ -344,9 +360,15 @@ class Im4Codec {
         currentMaxSupportedVersion: version,
       );
     }
-    final profileIndex = reader.readBits(4);
+    final profileIndex = extendedHeader
+        ? _firstExtendedProfile + reader.readCompactUint()
+        : reader.readBits(_profileBits);
     if (profileIndex >= PaletteProfile.values.length) {
-      throw const Im4InvalidPayloadException('Invalid v4 palette profile');
+      throw const Im4UnsupportedFormatException(
+        'Unsupported im4 palette profile',
+        receivedVersion: version,
+        currentMaxSupportedVersion: version,
+      );
     }
     final paletteProfile = PaletteProfile.values[profileIndex];
     final dimensions = _readDimensions(reader);
@@ -2547,9 +2569,12 @@ class Im4Codec {
     }
     final payload = reader.readBytes(payloadLength);
     final body = Uint8List(payload.length + 1)
-      ..[0] = (v3HeaderHigh << 4) | paletteProfile.index
+      ..[0] = v3HeaderHigh << 4
       ..setRange(1, 1 + payload.length, payload);
-    final image = Im4RasterCodec().decodeBodyWithoutPacketNonce(body);
+    final image = Im4RasterCodec().decodeBodyWithoutPacketNonce(
+      body,
+      profile: paletteProfile,
+    );
     if (image.paletteProfile != paletteProfile) {
       throw const Im4InvalidPayloadException(
         'im4 raster layer palette profile mismatch',

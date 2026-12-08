@@ -17,6 +17,9 @@ enum PaletteProfile {
   dynamicGlobal128,
   dynamicGlobal256,
   dynamicGlobal512,
+
+  /// Any colour with 4 bits per channel: entry 0xRGB is (R×17, G×17, B×17).
+  rgb4096,
 }
 
 enum ImageMode {

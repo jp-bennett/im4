@@ -546,6 +546,32 @@ void main() {
     });
   });
 
+  group('rgb4096', () {
+    test('paints 12-bit colours as entry 0xRGB', () {
+      final document = Im4Document(
+        width: 4,
+        height: 4,
+        paletteProfile: PaletteProfile.rgb4096,
+        palette: const <int>[0x48c],
+        backgroundColor: 0,
+        initialStyle: const Im4Style(strokeColor: 0),
+        figures: <Im4Figure>[
+          Im4RasterLayer(
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 1,
+            pixels: const <int>[0xf00, 0x0a5],
+          ),
+        ],
+      );
+      final bitmap = _sharp.render(document);
+      expect(bitmap.pixelAt(0, 0), 0xff4488cc);
+      expect(bitmap.pixelAt(1, 1), 0xffff0000);
+      expect(bitmap.pixelAt(2, 1), 0xff00aa55);
+    });
+  });
+
   group('png', () {
     test('holds the pixels, uncompressed, in valid chunks', () {
       final bitmap = _sharp.render(

@@ -641,11 +641,20 @@ class Im4RasterCodec {
     return _decodeBody(body, hasPacketNonce: true);
   }
 
-  Im4RasterImage decodeBodyWithoutPacketNonce(Uint8List body) {
-    return _decodeBody(body, hasPacketNonce: false);
+  /// Decodes a body without the packet nonce. [profile] overrides the
+  /// header's profile nibble, which cannot name a profile past the 16th.
+  Im4RasterImage decodeBodyWithoutPacketNonce(
+    Uint8List body, {
+    PaletteProfile? profile,
+  }) {
+    return _decodeBody(body, hasPacketNonce: false, profile: profile);
   }
 
-  Im4RasterImage _decodeBody(Uint8List body, {required bool hasPacketNonce}) {
+  Im4RasterImage _decodeBody(
+    Uint8List body, {
+    required bool hasPacketNonce,
+    PaletteProfile? profile,
+  }) {
     final headerOffset = hasPacketNonce ? packetNonceLength : 0;
     final readerByteIndex = headerOffset + 1;
     if (body.length < readerByteIndex + 2) {
@@ -656,7 +665,7 @@ class Im4RasterCodec {
     final hasTransparentColor = (header & _transparentFlag) != 0;
     final implicitWhiteBackground =
         (header & _implicitWhiteBackgroundFlag) != 0;
-    final profile = _profileFromId(header & _profileMask);
+    profile ??= _profileFromId(header & _profileMask);
     final reader = _V3BitReader(body, byteIndex: readerByteIndex);
     final dimensions = _readDimensions(reader);
     final width = dimensions.width;
@@ -9010,6 +9019,7 @@ class Im4RasterCodec {
       PaletteProfile.dynamicGlobal128 => 7,
       PaletteProfile.dynamicGlobal256 => 8,
       PaletteProfile.dynamicGlobal512 => 9,
+      PaletteProfile.rgb4096 => 12,
     };
   }
 
@@ -9031,6 +9041,7 @@ class Im4RasterCodec {
       PaletteProfile.dynamicGlobal128 => 128,
       PaletteProfile.dynamicGlobal256 => 256,
       PaletteProfile.dynamicGlobal512 => 512,
+      PaletteProfile.rgb4096 => 4096,
     };
   }
 
@@ -9163,7 +9174,11 @@ class Im4RasterCodec {
     return result;
   }
 
-  static int _profileId(PaletteProfile profile) => profile.index;
+  // Profiles past the 16th do not fit the header nibble. They only occur in
+  // raster layers, whose document header names the profile; the nibble is
+  // not sent there.
+  static int _profileId(PaletteProfile profile) =>
+      profile.index <= _profileMask ? profile.index : 0;
 
   static PaletteProfile _profileFromId(int id) {
     if (id < 0 || id >= PaletteProfile.values.length) {
@@ -11512,7 +11527,8 @@ class _V3BitWriter {
       throw const Im4InvalidInputException('Invalid bit length');
     }
     if (bits == 0) return;
-    if (value < 0 || value >= (1 << bits)) {
+    // `1 << 32` is 0 in JavaScript, so 32 bits are checked without it.
+    if (value < 0 || (bits < 32 ? value >= (1 << bits) : value > 0xffffffff)) {
       throw const Im4InvalidInputException('Value does not fit bits');
     }
     var remaining = bits;

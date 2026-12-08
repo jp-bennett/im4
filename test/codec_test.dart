@@ -141,8 +141,14 @@ class _Canvas {
     int? background,
     bool transparent = false,
   }) {
-    b.write(mode, 2);
-    b.write(profile.index, 4);
+    if (profile.index < 16) {
+      b.write(mode, 2);
+      b.write(profile.index, 4);
+    } else {
+      b.write(3, 2); // extended header
+      b.write(mode, 2);
+      b.compact(profile.index - 16);
+    }
     dimensions(b);
     final override = background != null || transparent;
     b.bit(override);
@@ -514,14 +520,41 @@ void main() {
       }
     });
 
-    test('modes 2 and 3 are unsupported, not damage', () {
+    test('mode 2 is unsupported, not damage', () {
+      final stream = _Bits();
+      _small.header(stream, mode: 2);
+      stream.end();
+      expect(() => _decode(stream), _unsupported);
+    });
+
+    test('an extended header with mode 2 or 3 is unsupported, not damage', () {
       for (final mode in const <int>[2, 3]) {
-        final stream = _Bits();
-        _small.header(stream, mode: mode);
-        stream.end();
-        expect(() => _decode(stream), _unsupported);
+        final stream = _Bits()
+          ..write(3, 2)
+          ..write(mode, 2)
+          ..compact(0);
+        _small.dimensions(stream);
+        stream
+          ..bit(false)
+          ..end();
+        expect(() => _decode(stream), _unsupported, reason: 'mode $mode');
       }
     });
+
+    test(
+      'an extended profile past the known ones is unsupported, not damage',
+      () {
+        final stream = _Bits()
+          ..write(3, 2)
+          ..write(0, 2)
+          ..compact(PaletteProfile.values.length - 16);
+        _small.dimensions(stream);
+        stream
+          ..bit(false)
+          ..end();
+        expect(() => _decode(stream), _unsupported);
+      },
+    );
 
     test('a mixed document without a raster layer is rejected', () {
       final stream = _Bits();
@@ -1796,6 +1829,115 @@ void main() {
         ),
         _badInput,
       );
+    });
+  });
+
+  group('rgb4096 profile', () {
+    const profile = PaletteProfile.rgb4096;
+    final canvas = _Canvas(16, 16, profile);
+
+    Im4Document document(List<int> palette, List<Im4Figure> figures) =>
+        Im4Document(
+          width: 16,
+          height: 16,
+          paletteProfile: profile,
+          palette: palette,
+          backgroundColor: 0,
+          initialStyle: const Im4Style(strokeColor: 1),
+          figures: figures,
+        );
+
+    test('entry 0xRGB is each 4-bit channel times 17', () {
+      expect(Im4Palette.colorOfEntry(profile, 0x000).argb, 0xff000000);
+      expect(Im4Palette.colorOfEntry(profile, 0xfff).argb, 0xffffffff);
+      expect(Im4Palette.colorOfEntry(profile, 0x1a7).argb, 0xff11aa77);
+      expect(Im4Palette.blackIndexFor(profile), 0x000);
+      expect(Im4Palette.whiteIndexFor(profile), 0xfff);
+    });
+
+    test(
+      'the header is mode 3, then the real mode, then the profile past 16',
+      () {
+        // mode 3 opens the extended header; compact 0 names profile 16.
+        final expected = _Bits()
+          ..write(3, 2)
+          ..write(0, 2)
+          ..compact(0);
+        canvas.dimensions(expected);
+        expected
+          ..bit(false)
+          ..end();
+        _expectExact(
+          document(const <int>[0xfff, 0x000], const <Im4Figure>[]),
+          expected,
+        );
+      },
+    );
+
+    test('a figure keeps any 12-bit colour', () {
+      final decoded = _codec.decode(
+        _codec.encode(
+          document(
+            const <int>[0xfff, 0x000, 0x5ad],
+            <Im4Figure>[
+              const Im4Dot(
+                point: Im4Point(3, 4),
+                style: Im4Style(strokeColor: 2),
+              ),
+            ],
+          ),
+        ),
+      );
+      final dot = decoded.figures.single;
+      final entry = decoded.palette[dot.style.strokeColor!];
+      expect(Im4Palette.colorOfEntry(profile, entry).argb, 0xff55aadd);
+    });
+
+    test('a raster layer keeps 256 distinct colours exactly', () {
+      final pixels = List<int>.generate(256, (i) => i * 16 + (i >> 4));
+      final decoded = _codec.decode(
+        _codec.encode(
+          document(
+            const <int>[0xfff, 0x000],
+            <Im4Figure>[
+              Im4RasterLayer(x: 0, y: 0, width: 16, height: 16, pixels: pixels),
+            ],
+          ),
+          // The high level is slow with many colours, in every profile.
+          compressionLevel: im4CompressionLevelNormal,
+        ),
+      );
+      final layer = decoded.figures.single as Im4RasterLayer;
+      expect(layer.pixels, pixels);
+      expect(decoded.paletteProfile, profile);
+    });
+
+    test('a raster layer keeps a 12-bit transparent colour', () {
+      final pixels = <int>[
+        for (var i = 0; i < 64; i++) i.isEven ? 0x0f0 : 0x123 + i,
+      ];
+      final decoded = _codec.decode(
+        _codec.encode(
+          document(
+            const <int>[0xfff, 0x000],
+            <Im4Figure>[
+              Im4RasterLayer(
+                x: 2,
+                y: 3,
+                width: 8,
+                height: 8,
+                pixels: pixels,
+                transparentColor: 0x0f0,
+              ),
+            ],
+          ),
+          // The high level is slow with many colours, in every profile.
+          compressionLevel: im4CompressionLevelNormal,
+        ),
+      );
+      final layer = decoded.figures.single as Im4RasterLayer;
+      expect(layer.pixels, pixels);
+      expect(layer.transparentColor, 0x0f0);
     });
   });
 
