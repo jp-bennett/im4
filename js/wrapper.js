@@ -16,7 +16,9 @@ function unwrap(result) {
 }
 
 function bytesOf(value) {
-  return value instanceof Uint8Array ? value : Uint8Array.from(value);
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return Uint8Array.from(value);
 }
 
 var Im4 = Object.freeze({
@@ -35,6 +37,24 @@ var Im4 = Object.freeze({
   /** Returns the shortest form of valid document bytes, for comparing or hashing. */
   shortestForm: function (bytes) {
     return unwrap(raw.shortestForm(bytesOf(bytes)));
+  },
+  /** Reads a TrueType (.ttf) font for drawing text; returns a handle for render. */
+  loadFont: function (bytes) {
+    return unwrap(raw.loadFont(bytesOf(bytes)));
+  },
+  /**
+   * Draws a document object or document bytes. Options: scale (pixels per
+   * cell, default 1), antiAlias (default true), font (from loadFont).
+   * Returns { width, height, rgba } with rgba a Uint8Array of RGBA bytes.
+   */
+  render: function (document, options) {
+    if (Array.isArray(document) || document instanceof ArrayBuffer) document = bytesOf(document);
+    return unwrap(raw.render(document, options || {}));
+  },
+  /** As render, but returns a PNG file as a Uint8Array. */
+  renderPng: function (document, options) {
+    if (Array.isArray(document) || document instanceof ArrayBuffer) document = bytesOf(document);
+    return unwrap(raw.renderPng(document, options || {}));
   },
   /** ARGB colour of a document palette entry in the named profile. */
   colorOf: function (profile, entry) {

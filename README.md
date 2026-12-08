@@ -1,6 +1,6 @@
 # im4
 
-A Dart encoder and decoder for im4, a compact image format that fits a
+A Dart encoder, decoder and renderer for im4, a compact image format that fits a
 drawing in one LoRa packet. An im4 document is a bit-packed stream of
 vector figures (dots, lines, rectangles, ellipses, paths, waves, text and
 groups) with optional raster layers, drawn with a fixed or dynamic palette.
@@ -45,6 +45,51 @@ The same code runs as `dart run example/main.dart`.
 - `shortestForm` returns the shortest encoding of valid input. Use it before
   comparing or hashing documents.
 
+## Rendering
+
+```dart
+final font = Im4Font.parse(File('Inter.ttf').readAsBytesSync());
+final bitmap = Im4Renderer(font: font).render(document, scale: 4);
+File('out.png').writeAsBytesSync(bitmap.toPng());
+```
+
+`render` returns an `Im4Bitmap` of `width × scale` by `height × scale`
+pixels: `argb` holds non-premultiplied ARGB colours row by row, `toRgba()`
+gives RGBA bytes and `toPng()` an uncompressed PNG file. Pixels outside every
+figure stay transparent when the document has no background.
+`antiAlias: false` paints a pixel only when its centre is covered.
+`dart run example/render.dart out.png [font.ttf]` writes an example.
+
+The renderer is pure Dart and draws as follows:
+
+- A point `(x, y)` is the centre of cell `(x, y)`.
+- Fills use the non-zero rule and are drawn before strokes. Strokes are
+  `strokeWidth` cells wide with square caps and mitred joins, bevelled past a
+  miter ratio of 4. Inside a curve, the stroke follows the curve.
+- A dot is a disc `strokeWidth` cells across in the stroke colour.
+- A rectangle is the parallelogram first, third, second, and
+  first + second − third.
+- An ellipse has its axis from first to second; its other semi-axis is the
+  distance of third from that axis. Under half a cell, it is drawn as the
+  line from first to second.
+- A wave is a quadratic curve from start to end whose midpoint lies `depth`
+  cells from the chord, to the right of the direction of travel on screen.
+  `closed` adds the chord.
+- A raster layer paints whole cells in profile colours; `transparent` cells
+  are skipped.
+- Text is laid out in an area `width` cells wide (by default, to the right
+  edge of the canvas). Lines break at line feeds and at spaces, and inside a
+  word wider than the area. Each line box is `ceil(fontSize × 1.209)` cells
+  tall, with capitals centred as in Inter (cap height 0.727 em). The fill
+  colour paints the area behind the lines, and the stroke colour the glyphs.
+  Glyphs come from the `Im4Font` given to the renderer, a TrueType (`.ttf`)
+  font; kerning and ligatures are not applied. Without a font, each
+  character is a placeholder block.
+
+Glyph shapes are not part of the format, so other clients may draw text
+differently. [Inter](https://github.com/rsms/inter) draws it closest to the
+reference app.
+
 ## Document ending
 
 The document has no length field; the container supplies its byte length.
@@ -83,9 +128,12 @@ const document = Im4.decode(bytes);
 
 | Member | Description |
 | --- | --- |
-| `encode(document, { compression })` | Returns a `Uint8Array`. `compression` is `high`, `normal` (default) or `extreme`. |
+| `encode(document, { compression })` | Returns a `Uint8Array`. `compression` is `high` (default), `normal` or `extreme`. |
 | `decode(bytes)` | Returns a document object. |
 | `shortestForm(bytes)` | Returns the shortest encoding of valid input. |
+| `render(document, { scale, antiAlias, font })` | Draws a document object or document bytes; returns `{ width, height, rgba }`, ready for `ImageData`. |
+| `renderPng(document, options)` | As `render`, but returns a PNG file. |
+| `loadFont(bytes)` | Reads a `.ttf` font for `render`'s `font` option. |
 | `colorOf(profile, entry)` | Returns the ARGB colour of a palette entry. |
 | `profiles` | Per profile: `dynamic`, `colors` (ARGB), `white` and `black` entries. |
 | `version` | The im4 format version, 4. |
@@ -129,4 +177,8 @@ The codec, document model, raster layer codec and text codec were written by
 [HDDen](https://github.com/HDDen) and are used here under the MIT license
 (Copyright (c) 2025 zjs81). This repository packages them as a standalone
 Dart library without Flutter, removes the nonce, sender envelope, reply tail
-and `im4:` text transport, and makes `END` optional as described above.
+and `im4:` text transport, and makes `END` optional as described above. The
+renderer follows the drawing rules of HDDen's painter.
+
+`test/fonts/inter-subset.ttf` is a subset of Inter, Copyright 2020 The Inter
+Project Authors, under the SIL Open Font License (`test/fonts/OFL.txt`).

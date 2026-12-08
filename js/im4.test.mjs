@@ -58,6 +58,41 @@ test('errors carry a kind', () => {
   });
 });
 
+test('render draws what the Dart renderer draws', () => {
+  const font = Im4.loadFont(
+    readFileSync(new URL('../test/fonts/inter-subset.ttf', import.meta.url)),
+  );
+  let checked = 0;
+  for (const f of fixtures.filter((f) => f.render)) {
+    for (const [key, options] of [
+      ['plain', { scale: 2 }],
+      ['font', { scale: 2, font }],
+    ]) {
+      const expected = Buffer.from(f.render[key], 'base64');
+      const fromBytes = Im4.render(fromHex(f.hex), options);
+      const fromObject = Im4.render(f.document, options);
+      assert.deepEqual(fromObject.rgba, fromBytes.rgba, f.name);
+      assert.equal(fromBytes.width * fromBytes.height * 4, expected.length, f.name);
+      // Math.sin and friends may differ from the Dart VM in the last bit,
+      // which can move an edge pixel's blend by a step.
+      let worst = 0;
+      for (let i = 0; i < expected.length; i++) {
+        worst = Math.max(worst, Math.abs(expected[i] - fromBytes.rgba[i]));
+      }
+      assert.ok(worst <= 2, `${f.name} ${key}: a channel differs by ${worst}`);
+      checked++;
+    }
+  }
+  assert.equal(checked, 24);
+});
+
+test('renderPng returns a PNG file', () => {
+  const png = Im4.renderPng(fixtures[0].document, { scale: 3 });
+  assert.equal(hex(png.subarray(0, 8)), '89504e470d0a1a0a');
+  assert.throws(() => Im4.render(fixtures[0].document, { font: 'Inter' }), { kind: 'input' });
+  assert.throws(() => Im4.loadFont(Uint8Array.of(1, 2, 3)), { kind: 'input' });
+});
+
 test('palette helpers', () => {
   assert.equal(Im4.version, 4);
   assert.equal(Im4.colorOf('master8', 2) >>> 0, 0xff000000);

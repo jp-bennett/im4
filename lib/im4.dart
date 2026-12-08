@@ -7,6 +7,9 @@ export 'src/color.dart';
 export 'src/json.dart';
 export 'src/model.dart';
 export 'src/palette.dart';
+export 'src/render/bitmap.dart';
+export 'src/render/font.dart';
+export 'src/render/renderer.dart';
 export 'src/types.dart'
     show
         PaletteProfile,

@@ -1,16 +1,21 @@
 // Writes the fixtures js/im4.test.mjs checks the JavaScript build against:
-// documents as JSON, the bytes the Dart encoder produces for them, and the
-// JSON the Dart decoder returns for those bytes.
+// documents as JSON, the bytes the Dart encoder produces for them, the JSON
+// the Dart decoder returns for those bytes, and for the first few, the
+// pixels the Dart renderer draws at scale 2 with and without the test font.
 //
 //   dart run tool/js_fixtures.dart > build/fixtures.json
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:im4/im4.dart';
 
 const Im4Codec _codec = Im4Codec();
+
+/// How many fixtures also carry rendered pixels.
+const int _rendered = 12;
 
 String _hex(Uint8List bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
@@ -133,6 +138,9 @@ void main() {
     ('mixed', _mixed()),
     for (var i = 0; i < 60; i++) ('random$i', _randomDocument(random, i)),
   ];
+  final font = Im4Font.parse(
+    File('test/fonts/inter-subset.ttf').readAsBytesSync(),
+  );
   final fixtures = <Object?>[];
   for (final (name, document) in documents) {
     final Uint8List bytes;
@@ -146,6 +154,15 @@ void main() {
       'document': Im4Json.fromDocument(document),
       'hex': _hex(bytes),
       'decoded': Im4Json.fromDocument(_codec.decode(bytes)),
+      if (fixtures.length < _rendered)
+        'render': <String, Object?>{
+          'plain': base64.encode(
+            const Im4Renderer().render(document, scale: 2).toRgba(),
+          ),
+          'font': base64.encode(
+            Im4Renderer(font: font).render(document, scale: 2).toRgba(),
+          ),
+        },
     });
   }
   print(const JsonEncoder.withIndent(' ').convert(fixtures));

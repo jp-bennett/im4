@@ -48,6 +48,28 @@ int _compressionLevel(JSAny? options) {
   };
 }
 
+Im4Bitmap _render(JSAny? document, JSAny? options) {
+  final doc = document.instanceOfString('Uint8Array')
+      ? _codec.decode((document as JSUint8Array).toDart)
+      : Im4Json.toDocument(document.dartify());
+  final object = options as JSObject?;
+  final scale = object?['scale'];
+  final antiAlias = object?['antiAlias'];
+  final font = object?['font'];
+  if (font != null && !font.isA<JSBoxedDartObject>()) {
+    throw const Im4InvalidInputException(
+      'options.font: expected a font from Im4.loadFont',
+    );
+  }
+  return Im4Renderer(
+    font: font == null ? null : (font as JSBoxedDartObject).toDart as Im4Font,
+    antiAlias: antiAlias == null || (antiAlias as JSBoolean).toDart,
+  ).render(
+    doc,
+    scale: scale == null ? 1 : (scale as JSNumber).toDartDouble.toInt(),
+  );
+}
+
 PaletteProfile _profile(String name) => PaletteProfile.values.firstWhere(
   (profile) => profile.name == name,
   orElse: () => throw Im4InvalidInputException('Unknown profile $name'),
@@ -79,6 +101,19 @@ void main() {
     )).toJS
     ..['shortestForm'] = ((JSUint8Array bytes) => _guard(
       () => _codec.shortestForm(bytes.toDart).toJS,
+    )).toJS
+    ..['loadFont'] = ((JSUint8Array bytes) => _guard(
+      () => Im4Font.parse(bytes.toDart).toJSBox,
+    )).toJS
+    ..['render'] = ((JSAny? document, JSAny? options) => _guard(() {
+      final bitmap = _render(document, options);
+      return JSObject()
+        ..['width'] = bitmap.width.toJS
+        ..['height'] = bitmap.height.toJS
+        ..['rgba'] = bitmap.toRgba().toJS;
+    })).toJS
+    ..['renderPng'] = ((JSAny? document, JSAny? options) => _guard(
+      () => _render(document, options).toPng().toJS,
     )).toJS
     ..['colorOf'] = ((JSString profile, JSNumber entry) => _guard(
       () => Im4Palette.colorOfEntry(
