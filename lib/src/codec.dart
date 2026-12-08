@@ -56,6 +56,8 @@ class Im4Codec {
   static const int _extBits = 4;
   static const int _ext2Bits = 4;
   static const int _ext2Text = 0;
+  static const int _ext2SetFont = 1;
+  static const int _fontFamilyBits = 2;
   static const int _textMaskBits = 3;
   static const int _textAlignBits = 2;
   static const int _textEncodeCacheLimit = 64;
@@ -169,6 +171,7 @@ class Im4Codec {
     // pays for what it actually changes.
     var currentTextAlign = Im4TextAlign.left;
     var currentTextFontSize = Im4Text.defaultFontSizeFor(document.width);
+    var currentTextFont = Im4TextFont.regular;
     final history = <Im4Figure>[];
     final figures = document.figures.where((figure) => figure.visible).toList();
     for (var index = 0; index < figures.length;) {
@@ -228,6 +231,7 @@ class Im4Codec {
           yBits: yBits,
           currentTextAlign: currentTextAlign,
           currentTextFontSize: currentTextFontSize,
+          currentTextFont: currentTextFont,
         );
         if (encoded.bitLength >= fallback.bitLength) return;
         final previous = bestRepeatColorRun;
@@ -271,6 +275,7 @@ class Im4Codec {
           scalarBits: scalarBits,
           currentTextAlign: currentTextAlign,
           currentTextFontSize: currentTextFontSize,
+          currentTextFont: currentTextFont,
         );
         writer.writeWriter(
           dotRunEncoded.bitLength < fallback.bitLength
@@ -296,11 +301,13 @@ class Im4Codec {
           scalarBits: scalarBits,
           currentTextAlign: currentTextAlign,
           currentTextFontSize: currentTextFontSize,
+          currentTextFont: currentTextFont,
         ),
       );
       if (figure is Im4Text) {
         currentTextAlign = figure.align;
         currentTextFontSize = figure.fontSize;
+        currentTextFont = figure.font;
       }
       history.add(figure);
       index++;
@@ -391,6 +398,7 @@ class Im4Codec {
     final initialStyle = currentStyle;
     var currentTextAlign = Im4TextAlign.left;
     var currentTextFontSize = Im4Text.defaultFontSizeFor(width);
+    var currentTextFont = Im4TextFont.regular;
     final figures = <Im4Figure>[];
     final history = <Im4Figure>[];
 
@@ -467,10 +475,12 @@ class Im4Codec {
             localColorFromProfileRef: optionalLocalColorFromProfileRef,
             textAlign: currentTextAlign,
             textFontSize: currentTextFontSize,
+            textFont: currentTextFont,
           );
           currentStyle = result.style;
           currentTextAlign = result.textAlign ?? currentTextAlign;
           currentTextFontSize = result.textFontSize ?? currentTextFontSize;
+          currentTextFont = result.textFont ?? currentTextFont;
           for (final figure in result.figures) {
             addFigure(figure);
           }
@@ -602,6 +612,7 @@ class Im4Codec {
     required int scalarBits,
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
   }) {
     final candidates = <_V4BitWriter>[
       _encodeFigureCommand(
@@ -616,6 +627,7 @@ class Im4Codec {
         scalarBits: scalarBits,
         currentTextAlign: currentTextAlign,
         currentTextFontSize: currentTextFontSize,
+        currentTextFont: currentTextFont,
       ),
     ];
     final maxDistance = math.min(history.length, _repeatBackWindow);
@@ -721,12 +733,14 @@ class Im4Codec {
     required int yBits,
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
   }) {
     final writer = _V4BitWriter();
     final localHistory = <Im4Figure>[...history];
     var style = currentStyle;
     var textAlign = currentTextAlign;
     var textFontSize = currentTextFontSize;
+    var textFont = currentTextFont;
     for (final figure in figures) {
       style = _writeStyleChanges(
         writer,
@@ -750,11 +764,13 @@ class Im4Codec {
           scalarBits: scalarBits,
           currentTextAlign: textAlign,
           currentTextFontSize: textFontSize,
+          currentTextFont: textFont,
         ),
       );
       if (figure is Im4Text) {
         textAlign = figure.align;
         textFontSize = figure.fontSize;
+        textFont = figure.font;
       }
       localHistory.add(figure);
     }
@@ -773,12 +789,14 @@ class Im4Codec {
     required int scalarBits,
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
   }) {
     if (figure is Im4Text) {
       return _encodeTextCommand(
         figure,
         currentTextAlign: currentTextAlign,
         currentTextFontSize: currentTextFontSize,
+        currentTextFont: currentTextFont,
         width: width,
         height: height,
         xBits: xBits,
@@ -808,6 +826,7 @@ class Im4Codec {
         scalarBits: scalarBits,
         currentTextAlign: currentTextAlign,
         currentTextFontSize: currentTextFontSize,
+        currentTextFont: currentTextFont,
       );
     }
     final candidates = <_V4BitWriter>[
@@ -916,6 +935,7 @@ class Im4Codec {
     required int scalarBits,
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
   }) {
     final figures = group.figures.where((figure) => figure.visible).toList();
     if (figures.isEmpty) {
@@ -939,6 +959,7 @@ class Im4Codec {
           yBits: yBits,
           currentTextAlign: currentTextAlign,
           currentTextFontSize: currentTextFontSize,
+          currentTextFont: currentTextFont,
         ),
       );
   }
@@ -1301,6 +1322,7 @@ class Im4Codec {
     required int scalarBits,
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
   }) {
     final writer = _V4BitWriter();
     final localHistory = <Im4Figure>[...history];
@@ -1319,6 +1341,7 @@ class Im4Codec {
           scalarBits: scalarBits,
           currentTextAlign: currentTextAlign,
           currentTextFontSize: currentTextFontSize,
+          currentTextFont: currentTextFont,
         ),
       );
       localHistory.add(dot);
@@ -1997,6 +2020,7 @@ class Im4Codec {
     required int? Function() localColorFromProfileRef,
     required Im4TextAlign textAlign,
     required int textFontSize,
+    required Im4TextFont textFont,
   }) {
     _V4ExtendedReadResult one(Im4Figure figure) =>
         _V4ExtendedReadResult(style: style, figures: <Im4Figure>[figure]);
@@ -2230,6 +2254,25 @@ class Im4Codec {
         );
       case _extEscape:
         final extended = reader.readBits(_ext2Bits);
+        if (extended == _ext2SetFont) {
+          final family = reader.readBits(_fontFamilyBits);
+          if (family >= Im4FontFamily.values.length) {
+            throw Im4UnsupportedFormatException(
+              'Unknown im4 font family: $family',
+              receivedVersion: version,
+              currentMaxSupportedVersion: version,
+            );
+          }
+          return _V4ExtendedReadResult(
+            style: style,
+            figures: const <Im4Figure>[],
+            textFont: Im4TextFont(
+              family: Im4FontFamily.values[family],
+              bold: reader.readBits(1) != 0,
+              italic: reader.readBits(1) != 0,
+            ),
+          );
+        }
         if (extended != _ext2Text) {
           throw Im4UnsupportedFormatException(
             'Unknown im4 extended command: $extended',
@@ -2242,6 +2285,7 @@ class Im4Codec {
           style,
           currentTextAlign: textAlign,
           currentTextFontSize: textFontSize,
+          currentTextFont: textFont,
           width: width,
           height: height,
           xBits: xBits,
@@ -2252,6 +2296,7 @@ class Im4Codec {
           style: style,
           textAlign: textFigure.align,
           textFontSize: textFigure.fontSize,
+          textFont: textFigure.font,
           figures: <Im4Figure>[textFigure],
         );
       case _extRasterLayer:
@@ -2275,6 +2320,7 @@ class Im4Codec {
         var nestedStyle = style;
         var nestedTextAlign = textAlign;
         var nestedTextFontSize = textFontSize;
+        var nestedTextFont = textFont;
         final nestedHistory = <Im4Figure>[];
         final figures = <Im4Figure>[];
 
@@ -2345,10 +2391,12 @@ class Im4Codec {
                 localColorFromProfileRef: localColorFromProfileRef,
                 textAlign: nestedTextAlign,
                 textFontSize: nestedTextFontSize,
+                textFont: nestedTextFont,
               );
               nestedStyle = result.style;
               nestedTextAlign = result.textAlign ?? nestedTextAlign;
               nestedTextFontSize = result.textFontSize ?? nestedTextFontSize;
+              nestedTextFont = result.textFont ?? nestedTextFont;
               addNestedFigures(result.figures);
             default:
               addNestedFigures(<Im4Figure>[
@@ -2386,13 +2434,26 @@ class Im4Codec {
     Im4Text text, {
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
     required int width,
     required int height,
     required int xBits,
     required int yBits,
     required int scalarBits,
   }) {
-    final writer = _V4BitWriter()
+    final writer = _V4BitWriter();
+    if (text.font != currentTextFont) {
+      // SET_FONT is sticky like alignment and size, so it is written only
+      // when this text asks for a different font than the one before it.
+      writer
+        ..writeBits(_opExtended, _opBits)
+        ..writeBits(_extEscape, _extBits)
+        ..writeBits(_ext2SetFont, _ext2Bits)
+        ..writeBits(text.font.family.index, _fontFamilyBits)
+        ..writeBit(text.font.bold)
+        ..writeBit(text.font.italic);
+    }
+    writer
       ..writeBits(_opExtended, _opBits)
       ..writeBits(_extEscape, _extBits)
       ..writeBits(_ext2Text, _ext2Bits);
@@ -2478,6 +2539,7 @@ class Im4Codec {
     Im4Style style, {
     required Im4TextAlign currentTextAlign,
     required int currentTextFontSize,
+    required Im4TextFont currentTextFont,
     required int width,
     required int height,
     required int xBits,
@@ -2525,6 +2587,7 @@ class Im4Codec {
       fontSize: fontSize,
       align: align,
       text: decoded.text,
+      font: currentTextFont,
       style: style,
     );
   }
@@ -3407,6 +3470,7 @@ class _V4ExtendedReadResult {
   /// command except TEXT does.
   final Im4TextAlign? textAlign;
   final int? textFontSize;
+  final Im4TextFont? textFont;
   final List<Im4Figure> figures;
 
   const _V4ExtendedReadResult({
@@ -3414,6 +3478,7 @@ class _V4ExtendedReadResult {
     required this.figures,
     this.textAlign,
     this.textFontSize,
+    this.textFont,
   });
 }
 

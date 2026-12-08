@@ -91,6 +91,13 @@ Im4Document _randomDocument(math.Random random, int index) {
           'im4!',
           'Привет',
         ][random.nextInt(4)],
+        font: random.nextInt(3) == 0
+            ? Im4TextFont(
+                family: Im4FontFamily.values[random.nextInt(3)],
+                bold: random.nextBool(),
+                italic: random.nextBool(),
+              )
+            : Im4TextFont.regular,
         style: style(),
       ),
     };

@@ -44,7 +44,9 @@ var Im4 = Object.freeze({
   },
   /**
    * Draws a document object or document bytes. Options: scale (pixels per
-   * cell, default 1), antiAlias (default true), font (from loadFont).
+   * cell, default 1), antiAlias (default true), font (the regular sans font,
+   * from loadFont), fonts (a list of { family, bold, italic, font } for the
+   * other text fonts).
    * Returns { width, height, rgba } with rgba a Uint8Array of RGBA bytes.
    */
   render: function (document, options) {

@@ -24,16 +24,51 @@ import 'raster.dart';
 /// wider than the area, and at line feeds. Each line box is
 /// `ceil(fontSize × 1.209)` cells tall with the capitals centred, as in
 /// Inter, whose cap height is 0.727 em. The fill colour paints the area
-/// behind the lines and the stroke colour the glyphs. Glyphs come from
-/// [font]; without one, each character is a placeholder block.
+/// behind the lines and the stroke colour the glyphs.
+///
+/// Each text figure asks for an [Im4TextFont]. The renderer draws it with
+/// the closest font it was given: the exact one; else the same family
+/// without italic, then without bold, then neither, drawing in what is
+/// missing (italic slanted 12°, bold thickened by 1/24 em); else the same
+/// steps in sans. With no font at all, each character is a placeholder
+/// block.
 final class Im4Renderer {
-  /// The font for text figures; null draws placeholder blocks.
+  /// The regular sans font, used when [fonts] has nothing closer.
   final Im4Font? font;
+
+  /// Fonts by the [Im4TextFont] they draw.
+  final Map<Im4TextFont, Im4Font> fonts;
 
   /// Smooths edges; off, a pixel is painted when its centre is covered.
   final bool antiAlias;
 
-  const Im4Renderer({this.font, this.antiAlias = true});
+  const Im4Renderer({this.font, this.fonts = const {}, this.antiAlias = true});
+
+  _Face _faceFor(Im4TextFont want) {
+    Im4Font? lookup(Im4FontFamily family, bool bold, bool italic) {
+      final key = Im4TextFont(family: family, bold: bold, italic: italic);
+      return fonts[key] ?? (key == Im4TextFont.regular ? font : null);
+    }
+
+    for (final family in {want.family, Im4FontFamily.sans}) {
+      for (final (bold, italic) in [
+        (want.bold, want.italic),
+        (want.bold, false),
+        (false, want.italic),
+        (false, false),
+      ]) {
+        final found = lookup(family, bold, italic);
+        if (found != null) {
+          return _Face(
+            found,
+            fakeBold: want.bold && !bold,
+            fakeItalic: want.italic && !italic,
+          );
+        }
+      }
+    }
+    return const _Face(null);
+  }
 
   static const double _miterLimit = 4;
   static const double _capHeight = 0.727;
@@ -436,10 +471,11 @@ final class _Painter {
     final stroke = color(text.style.strokeColor);
     final fill = color(text.style.fillColor);
     if (stroke == null && fill == null) return;
-    final font = renderer.font;
+    final face = renderer._faceFor(text.font);
+    final font = face.font;
     final size = text.fontSize.toDouble();
     final width = text.resolvedWidth(document.width).toDouble();
-    final lines = _TextLayout(font, size, width).lines(text.text);
+    final lines = _TextLayout(face, size, width).lines(text.text);
     final lineHeight = Im4Renderer.lineHeightFor(text.fontSize).toDouble();
     final left = text.origin.x + 0.5;
     final top = text.origin.y + 0.5;
@@ -467,7 +503,7 @@ final class _Painter {
           Im4Renderer._capHeight * size / 2;
       var pen = left + shift;
       for (final codePoint in line.codePoints) {
-        final advance = _TextLayout.advance(font, codePoint, size);
+        final advance = face.advance(codePoint, size);
         if (!_TextLayout.isSpace(codePoint)) {
           if (font == null) {
             final x0 = (pen + advance * 0.1) * scale;
@@ -480,7 +516,7 @@ final class _Painter {
           } else {
             _glyph(
               polygons,
-              font,
+              face,
               font.glyphFor(codePoint),
               pen,
               baseline,
@@ -496,16 +532,41 @@ final class _Painter {
 
   void _glyph(
     List<Float64List> out,
-    Im4Font font,
+    _Face face,
     int glyph,
     double penX,
     double baseline,
     double size,
   ) {
+    final font = face.font!;
     final k = size / font.unitsPerEm;
-    double px(double x) => (penX + x * k) * scale;
-    double py(double y) => (baseline - y * k) * scale;
-    for (final contour in font.outlineOf(glyph)) {
+    final slant = face.fakeItalic ? _Face.slant : 0.0;
+    // A fake bold is the glyph drawn at the corners of a square of the
+    // bold strength, which thickens strokes in both directions.
+    final strength = font.unitsPerEm * _Face.boldStrength;
+    final offsets = face.fakeBold
+        ? const [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+        : const [(0.0, 0.0)];
+    for (final (ox, oy) in offsets) {
+      _outline(out, font.outlineOf(glyph), (x, y) {
+        final fx = x + ox * strength, fy = y + oy * strength;
+        return (
+          (penX + (fx + fy * slant) * k) * scale,
+          (baseline - fy * k) * scale,
+        );
+      });
+    }
+  }
+
+  /// Flattens TrueType [contours] into [out], placing each point with [at].
+  void _outline(
+    List<Float64List> out,
+    List<Float64List> contours,
+    (double, double) Function(double x, double y) at,
+  ) {
+    double px(double x, double y) => at(x, y).$1;
+    double py(double x, double y) => at(x, y).$2;
+    for (final contour in contours) {
       final n = contour.length ~/ 3;
       if (n < 2) continue;
       // Between two off-curve points lies an implied on-curve point at
@@ -525,7 +586,7 @@ final class _Painter {
       final m = xs.length;
       final start = on.indexOf(true);
       var lastX = xs[start], lastY = ys[start];
-      final path = <double>[px(lastX), py(lastY)];
+      final path = <double>[px(lastX, lastY), py(lastX, lastY)];
       int? control;
       for (var k = 1; k <= m; k++) {
         final i = (start + k) % m;
@@ -536,18 +597,18 @@ final class _Painter {
         if (control != null) {
           _quadratic(
             path,
-            px(lastX),
-            py(lastY),
-            px(xs[control]),
-            py(ys[control]),
-            px(xs[i]),
-            py(ys[i]),
+            px(lastX, lastY),
+            py(lastX, lastY),
+            px(xs[control], ys[control]),
+            py(xs[control], ys[control]),
+            px(xs[i], ys[i]),
+            py(xs[i], ys[i]),
           );
           control = null;
         } else if (k < m) {
           path
-            ..add(px(xs[i]))
-            ..add(py(ys[i]));
+            ..add(px(xs[i], ys[i]))
+            ..add(py(xs[i], ys[i]));
         }
         lastX = xs[i];
         lastY = ys[i];
@@ -566,12 +627,37 @@ final class _Line {
   const _Line(this.codePoints, this.width);
 }
 
-final class _TextLayout {
+/// A font as drawn: the bold and italic it lacks are drawn in.
+final class _Face {
+  /// Null draws placeholder blocks.
   final Im4Font? font;
+  final bool fakeBold;
+  final bool fakeItalic;
+
+  /// Bold strength in em, as FreeType's emboldening uses.
+  static const double boldStrength = 1 / 24;
+
+  /// tan 12°.
+  static const double slant = 0.2126;
+
+  const _Face(this.font, {this.fakeBold = false, this.fakeItalic = false});
+
+  /// Advance of [codePoint] in cells; without a font, a fixed estimate.
+  double advance(int codePoint, double size) {
+    final font = this.font;
+    final base = font == null
+        ? size * (_TextLayout.isSpace(codePoint) ? 0.28 : 0.55)
+        : font.advanceOf(font.glyphFor(codePoint)) * size / font.unitsPerEm;
+    return fakeBold ? base + size * boldStrength : base;
+  }
+}
+
+final class _TextLayout {
+  final _Face face;
   final double size;
   final double width;
 
-  _TextLayout(this.font, this.size, this.width);
+  _TextLayout(this.face, this.size, this.width);
 
   static bool isSpace(int c) =>
       c == 0x20 ||
@@ -579,12 +665,6 @@ final class _TextLayout {
       c == 0xa0 ||
       c == 0x3000 ||
       (c >= 0x2000 && c <= 0x200b);
-
-  /// Advance of [codePoint] in cells; without a font, a fixed estimate.
-  static double advance(Im4Font? font, int codePoint, double size) {
-    if (font == null) return size * (isSpace(codePoint) ? 0.28 : 0.55);
-    return font.advanceOf(font.glyphFor(codePoint)) * size / font.unitsPerEm;
-  }
 
   List<_Line> lines(String text) {
     final out = <_Line>[];
@@ -610,14 +690,14 @@ final class _TextLayout {
     while (i < codePoints.length) {
       if (isSpace(codePoints[i])) {
         line.add(codePoints[i]);
-        lineWidth += advance(font, codePoints[i], size);
+        lineWidth += face.advance(codePoints[i], size);
         i++;
         continue;
       }
       var end = i;
       var wordWidth = 0.0;
       while (end < codePoints.length && !isSpace(codePoints[end])) {
-        wordWidth += advance(font, codePoints[end], size);
+        wordWidth += face.advance(codePoints[end], size);
         end++;
       }
       if (hasInk && lineWidth + wordWidth > width + 1e-9) push();
@@ -629,7 +709,7 @@ final class _TextLayout {
       } else {
         // Wider than the area: break inside the word.
         for (var k = i; k < end; k++) {
-          final a = advance(font, codePoints[k], size);
+          final a = face.advance(codePoints[k], size);
           if (hasInk && lineWidth + a > width + 1e-9) push();
           line.add(codePoints[k]);
           lineWidth += a;

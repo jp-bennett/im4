@@ -141,4 +141,56 @@ void main() {
       throwsA(isA<Im4InvalidInputException>()),
     );
   });
+
+  test('a text font survives JSON, and regular text has no font key', () {
+    final document = Im4Document(
+      width: 64,
+      height: 64,
+      paletteProfile: PaletteProfile.master8,
+      palette: const [0, 2],
+      initialStyle: const Im4Style(strokeColor: 1),
+      figures: const [
+        Im4Text(
+          origin: Im4Point(1, 1),
+          fontSize: 8,
+          align: Im4TextAlign.left,
+          text: 'a',
+          font: Im4TextFont(family: Im4FontFamily.monospace, italic: true),
+          style: Im4Style(strokeColor: 1),
+        ),
+        Im4Text(
+          origin: Im4Point(1, 20),
+          fontSize: 8,
+          align: Im4TextAlign.left,
+          text: 'b',
+          style: Im4Style(strokeColor: 1),
+        ),
+      ],
+    );
+    final json = Im4Json.fromDocument(document);
+    final figures = json['figures']! as List<Object?>;
+    expect((figures[0]! as Map)['font'], {
+      'family': 'monospace',
+      'bold': false,
+      'italic': true,
+    });
+    expect((figures[1]! as Map).containsKey('font'), isFalse);
+    final back = Im4Json.toDocument(json);
+    expect(
+      (back.figures[0] as Im4Text).font,
+      const Im4TextFont(family: Im4FontFamily.monospace, italic: true),
+    );
+    expect(
+      () => Im4Json.toDocument({
+        ...json,
+        'figures': [
+          {
+            ...(figures[0]! as Map),
+            'font': {'family': 'fantasy'},
+          },
+        ],
+      }),
+      throwsA(isA<Im4InvalidInputException>()),
+    );
+  });
 }

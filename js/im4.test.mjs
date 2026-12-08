@@ -86,6 +86,32 @@ test('render draws what the Dart renderer draws', () => {
   assert.equal(checked, 24);
 });
 
+test('render picks fonts by family, bold and italic', () => {
+  const font = Im4.loadFont(
+    readFileSync(new URL('../test/fonts/inter-subset.ttf', import.meta.url)),
+  );
+  const text = (style) => ({
+    width: 64,
+    height: 32,
+    profile: 'master8',
+    palette: [Im4.profiles.master8.white, Im4.profiles.master8.black],
+    background: 0,
+    figures: [
+      { type: 'text', origin: [2, 2], fontSize: 20, text: 'Hi', style: { stroke: 1 }, font: style },
+    ],
+  });
+  const serifBold = { family: 'serif', bold: true };
+  const plain = Im4.render(text(undefined), { font }).rgba;
+  // An exact match draws as given; a fallback to sans regular fakes the bold.
+  const exact = Im4.render(text(serifBold), { fonts: [{ ...serifBold, font }] }).rgba;
+  const faked = Im4.render(text(serifBold), { font }).rgba;
+  assert.deepEqual(exact, plain);
+  assert.notDeepEqual(faked, plain);
+  assert.equal(Im4.decode(Im4.encode(text(serifBold))).figures[0].font.family, 'serif');
+  assert.throws(() => Im4.render(text(serifBold), { fonts: [{ family: 'fantasy', font }] }), { kind: 'input' });
+  assert.throws(() => Im4.render(text(serifBold), { fonts: [{ family: 'serif' }] }), { kind: 'input' });
+});
+
 test('renderPng returns a PNG file', () => {
   const png = Im4.renderPng(fixtures[0].document, { scale: 3 });
   assert.equal(hex(png.subarray(0, 8)), '89504e470d0a1a0a');

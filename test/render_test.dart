@@ -525,6 +525,96 @@ void main() {
     });
   });
 
+  group('font choice', () {
+    Set<(int, int)> ink(
+      Im4TextFont font, {
+      Im4Font? regular,
+      Map<Im4TextFont, Im4Font> fonts = const {},
+      String value = 'I',
+    }) => _painted(
+      Im4Renderer(font: regular, fonts: fonts, antiAlias: false).render(
+        _doc(
+          [
+            Im4Text(
+              origin: const Im4Point(4, 4),
+              fontSize: 40,
+              align: Im4TextAlign.left,
+              text: value,
+              font: font,
+              style: const Im4Style(strokeColor: 1),
+            ),
+          ],
+          width: 96,
+          height: 64,
+        ),
+      ),
+      _argb(1),
+    );
+
+    const serif = Im4TextFont(family: Im4FontFamily.serif);
+    const serifBold = Im4TextFont(family: Im4FontFamily.serif, bold: true);
+
+    test('a family with no font of its own falls back to sans', () {
+      final font = _font();
+      expect(
+        ink(serif, regular: font),
+        ink(Im4TextFont.regular, regular: font),
+      );
+    });
+
+    test('an exact match is drawn as it is', () {
+      // The serif bold slot holds a regular font: nothing is thickened.
+      final font = _font();
+      expect(
+        ink(serifBold, fonts: {serifBold: font}),
+        ink(Im4TextFont.regular, regular: font),
+      );
+    });
+
+    test('a missing bold is drawn in, wider by 1/24 em', () {
+      final font = _font();
+      final one = ink(serif, fonts: {serif: font});
+      final oneBold = ink(serifBold, fonts: {serif: font});
+      expect(oneBold.containsAll(one), isTrue);
+      int stem(Set<(int, int)> pixels) {
+        final (_, top, _, bottom) = _bounds(pixels);
+        return pixels.where((p) => p.$2 == (top + bottom) ~/ 2).length;
+      }
+
+      // The stem thickens by 40 / 24 = 1.7 cells.
+      expect(stem(oneBold) - stem(one), inInclusiveRange(1, 3));
+      final plain = ink(serif, fonts: {serif: font}, value: 'II');
+      final bold = ink(serifBold, fonts: {serif: font}, value: 'II');
+      final (_, _, rightPlain, _) = _bounds(plain);
+      final (_, _, rightBold, _) = _bounds(bold);
+      // Two advances and the thickening: 3 × 40 / 24 = 5 cells.
+      expect(rightBold - rightPlain, inInclusiveRange(4, 6));
+    });
+
+    test('a missing italic is drawn in, slanted 12°', () {
+      final font = _font();
+      final italic = ink(const Im4TextFont(italic: true), regular: font);
+      final (_, top, _, bottom) = _bounds(italic);
+      double centre(int row) {
+        final xs = [
+          for (final (x, y) in italic)
+            if (y == row) x,
+        ];
+        return xs.reduce((a, b) => a + b) / xs.length;
+      }
+
+      // The stem leans right by tan 12° of its height.
+      final lean = centre(top + 1) - centre(bottom - 1);
+      expect(lean / (bottom - top - 2), closeTo(0.2126, 0.03));
+    });
+
+    test('without any font, text is still placeholder blocks', () {
+      final blocks = ink(serifBold);
+      final (left, top, right, bottom) = _bounds(blocks);
+      expect(blocks.length, (right - left + 1) * (bottom - top + 1));
+    });
+  });
+
   group('font', () {
     test('reads metrics and maps characters to glyphs', () {
       final font = _font();

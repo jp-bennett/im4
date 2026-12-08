@@ -82,13 +82,44 @@ The renderer is pure Dart and draws as follows:
   word wider than the area. Each line box is `ceil(fontSize × 1.209)` cells
   tall, with capitals centred as in Inter (cap height 0.727 em). The fill
   colour paints the area behind the lines, and the stroke colour the glyphs.
-  Glyphs come from the `Im4Font` given to the renderer, a TrueType (`.ttf`)
-  font; kerning and ligatures are not applied. Without a font, each
-  character is a placeholder block.
+  Glyphs come from the TrueType (`.ttf`) fonts given to the renderer;
+  kerning and ligatures are not applied. Without a font, each character is
+  a placeholder block.
+- Each text figure asks for a font (see [Text fonts](#text-fonts-draft)).
+  `font:` is the regular sans font and `fonts:` maps other `Im4TextFont`s
+  to fonts. The renderer uses the exact font; else the same family without
+  italic, then without bold, then neither, drawing in what is missing
+  (italic slanted 12°, bold thickened by 1/24 em); else the same steps in
+  sans.
 
 Glyph shapes are not part of the format, so other clients may draw text
 differently. [Inter](https://github.com/rsms/inter) draws it closest to the
 reference app.
+
+## Text fonts (draft)
+
+This branch adds a command, not yet agreed with other im4 implementations,
+that names the font for the text after it. Fonts are not transmitted:
+a client draws each text figure with its closest font of the family named.
+
+`SET_FONT` is escaped command 1: opcode `EXTENDED` (15), `ESCAPE` (15), then
+`1` in 4 bits, followed by
+
+| Field | Bits | Values |
+| --- | --- | --- |
+| family | 2 | 0 sans, 1 serif, 2 monospace, 3 reserved |
+| bold | 1 | |
+| italic | 1 | |
+
+16 bits in all. The font applies to every later `TEXT` until the next
+`SET_FONT`, like alignment and size. It starts as sans, neither bold nor
+italic; a `SET_FONT` inside a group applies only within that group. An
+encoder writes `SET_FONT` right before a `TEXT` whose font differs from the
+current one. A decoder rejects family 3 as unsupported, and a decoder
+without this command rejects any document that uses it as unsupported.
+
+In the model, `Im4Text.font` is an `Im4TextFont` (`family`, `bold`,
+`italic`).
 
 ## Document ending
 
@@ -131,9 +162,9 @@ const document = Im4.decode(bytes);
 | `encode(document, { compression })` | Returns a `Uint8Array`. `compression` is `high` (default), `normal` or `extreme`. |
 | `decode(bytes)` | Returns a document object. |
 | `shortestForm(bytes)` | Returns the shortest encoding of valid input. |
-| `render(document, { scale, antiAlias, font })` | Draws a document object or document bytes; returns `{ width, height, rgba }`, ready for `ImageData`. |
+| `render(document, { scale, antiAlias, font, fonts })` | Draws a document object or document bytes; returns `{ width, height, rgba }`, ready for `ImageData`. |
 | `renderPng(document, options)` | As `render`, but returns a PNG file. |
-| `loadFont(bytes)` | Reads a `.ttf` font for `render`'s `font` option. |
+| `loadFont(bytes)` | Reads a `.ttf` font for `render`: `font` is the regular sans font, and `fonts` a list of `{ family, bold, italic, font }` for the others. |
 | `colorOf(profile, entry)` | Returns the ARGB colour of a palette entry. |
 | `profiles` | Per profile: `dynamic`, `colors` (ARGB), `white` and `black` entries. |
 | `version` | The im4 format version, 4. |
@@ -155,7 +186,7 @@ Figures carry `type`, a `style`, and `visible: false` when hidden:
 | `rect`, `ellipse` | `first`, `second`, `third` |
 | `path` | `points`, `closed` |
 | `wave` | `start`, `end`, `depth`, `closed` |
-| `text` | `origin`, `width` (optional), `fontSize`, `align` (`left`, `center`, `right`), `text` |
+| `text` | `origin`, `width` (optional), `fontSize`, `align` (`left`, `center`, `right`), `text`, `font` (optional: `{ family, bold, italic }`, family `sans`, `serif` or `monospace`) |
 | `raster` | `x`, `y`, `width`, `height`, `pixels`, `transparent` (no `style`); pixels are profile colour ids |
 | `group` | `figures`, optional `style` |
 

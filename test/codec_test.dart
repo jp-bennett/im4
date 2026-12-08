@@ -223,6 +223,7 @@ const int _extGroup = 13;
 const int _extRasterLayer = 14;
 const int _extEscape = 15;
 const int _ext2Text = 0;
+const int _ext2SetFont = 1;
 
 void _ext(_Bits b, int sub) {
   b.write(_opExtended, 4);
@@ -317,9 +318,10 @@ String _figureText(Im4Figure figure, List<int> palette) {
       :final fontSize,
       :final align,
       :final text,
+      :final font,
     ):
       return 'text ${_pointText(origin)} width=$width font=$fontSize '
-          'align=${align.name} "$text" $style';
+          'align=${align.name} "$text" $font $style';
     case Im4RasterLayer(
       :final x,
       :final y,
@@ -1832,7 +1834,7 @@ void main() {
       final stream = _Bits();
       _small.header(stream);
       _ext(stream, _extEscape);
-      stream.write(1, 4);
+      stream.write(2, 4);
       stream.end();
       expect(() => _decode(stream), _unsupported);
     });
@@ -1890,6 +1892,151 @@ void main() {
       stream.im4txt(foreign, 12);
       stream.end();
       expect(() => _decode(stream), _unsupported);
+    });
+  });
+
+  group('set font', () {
+    Im4Text text(
+      String value, {
+      Im4TextFont font = Im4TextFont.regular,
+      int x = 8,
+    }) => Im4Text(
+      origin: Im4Point(x, 8),
+      fontSize: Im4Text.defaultFontSizeFor(128),
+      align: Im4TextAlign.left,
+      text: value,
+      font: font,
+      style: _ink,
+    );
+    const serifBold = Im4TextFont(family: Im4FontFamily.serif, bold: true);
+
+    void setFont(_Bits stream, int family, bool bold, bool italic) {
+      _ext(stream, _extEscape);
+      stream
+        ..write(_ext2SetFont, 4)
+        ..write(family, 2)
+        ..write(bold ? 1 : 0, 1)
+        ..write(italic ? 1 : 0, 1);
+    }
+
+    void plainText(_Bits stream, String value, {int x = 8}) {
+      final encoded = Im4TxtCodec.encode(
+        value,
+        options: const Im4TxtEncodeOptions(collectStats: false),
+      );
+      _ext(stream, _extEscape);
+      stream.write(_ext2Text, 4);
+      _large.point(stream, x, 8);
+      stream.write(0, 3);
+      stream.compact(encoded.bitLength);
+      stream.im4txt(encoded.data, encoded.bitLength);
+    }
+
+    test('SET_FONT goes before the first text that asks for a font', () {
+      final expected = _Bits();
+      _large.header(expected);
+      setFont(expected, 1, true, false);
+      plainText(expected, 'Hi');
+      expected.end();
+      _expectExact(
+        _doc(_large, <Im4Figure>[text('Hi', font: serifBold)]),
+        expected,
+      );
+    });
+
+    test('regular text needs no SET_FONT', () {
+      final expected = _Bits();
+      _large.header(expected);
+      plainText(expected, 'Hi');
+      expected.end();
+      _expectExact(_doc(_large, <Im4Figure>[text('Hi')]), expected);
+    });
+
+    test('the font is sticky until the next SET_FONT', () {
+      final expected = _Bits();
+      _large.header(expected);
+      setFont(expected, 1, true, false);
+      plainText(expected, 'a');
+      plainText(expected, 'b', x: 20);
+      setFont(expected, 0, false, false);
+      plainText(expected, 'c', x: 40);
+      expected.end();
+      _expectExact(
+        _doc(_large, <Im4Figure>[
+          text('a', font: serifBold),
+          text('b', font: serifBold, x: 20),
+          text('c', x: 40),
+        ]),
+        expected,
+      );
+    });
+
+    test('a font set inside a group stays inside it', () {
+      const mono = Im4TextFont(family: Im4FontFamily.monospace, italic: true);
+      final decoded = _expectRoundTrip(
+        _doc(_large, <Im4Figure>[
+          text('a', font: serifBold),
+          Im4Group(figures: <Im4Figure>[text('b', font: mono, x: 20)]),
+          text('c', font: serifBold, x: 40),
+          text('d', x: 60),
+        ]),
+      );
+      final fonts = <Im4TextFont>[
+        (decoded.figures[0] as Im4Text).font,
+        ((decoded.figures[1] as Im4Group).figures.single as Im4Text).font,
+        (decoded.figures[2] as Im4Text).font,
+        (decoded.figures[3] as Im4Text).font,
+      ];
+      expect(fonts, [serifBold, mono, serifBold, Im4TextFont.regular]);
+    });
+
+    test('SET_FONT with no text after it changes nothing else', () {
+      final stream = _Bits();
+      _small.header(stream);
+      setFont(stream, 2, false, true);
+      stream.end();
+      expect(_decode(stream).figures, isEmpty);
+    });
+
+    test('font family 3 is reserved, so unsupported', () {
+      final stream = _Bits();
+      _large.header(stream);
+      setFont(stream, 3, false, false);
+      plainText(stream, 'Hi');
+      stream.end();
+      expect(() => _decode(stream), _unsupported);
+    });
+
+    test('random documents keep every font, alignment and size', () {
+      final random = math.Random(11);
+      for (var round = 0; round < 200; round++) {
+        Im4TextFont font() => Im4TextFont(
+          family: Im4FontFamily.values[random.nextInt(3)],
+          bold: random.nextInt(4) == 0,
+          italic: random.nextInt(4) == 0,
+        );
+        Im4Text randomText() => Im4Text(
+          origin: Im4Point(random.nextInt(100), random.nextInt(100)),
+          fontSize: 1 + random.nextInt(20),
+          align: Im4TextAlign.values[random.nextInt(3)],
+          text: const ['a', 'mesh', 'Hi 73', 'Привет'][random.nextInt(4)],
+          font: random.nextBool() ? Im4TextFont.regular : font(),
+          style: _ink,
+        );
+        _expectRoundTrip(
+          _doc(_large, <Im4Figure>[
+            for (var i = 0; i < 1 + random.nextInt(6); i++)
+              random.nextInt(4) == 0
+                  ? Im4Group(
+                      figures: <Im4Figure>[
+                        for (var j = 0; j < 1 + random.nextInt(3); j++)
+                          randomText(),
+                      ],
+                    )
+                  : randomText(),
+          ]),
+        );
+      }
     });
   });
 

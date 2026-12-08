@@ -61,7 +61,31 @@ Im4Bitmap _render(JSAny? document, JSAny? options) {
       'options.font: expected a font from Im4.loadFont',
     );
   }
+  final fonts = <Im4TextFont, Im4Font>{};
+  final list = object?['fonts'];
+  if (list != null) {
+    if (!list.isA<JSArray>()) {
+      throw const Im4InvalidInputException('options.fonts: expected an array');
+    }
+    final entries = (list as JSArray<JSAny?>).toDart;
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      final handle = entry.isA<JSObject>() ? (entry as JSObject)['font'] : null;
+      if (handle == null || !handle.isA<JSBoxedDartObject>()) {
+        throw Im4InvalidInputException(
+          'options.fonts[$i].font: expected a font from Im4.loadFont',
+        );
+      }
+      final fields = entry as JSObject;
+      final key = Im4Json.toFont({
+        for (final name in const ['family', 'bold', 'italic'])
+          name: fields[name].dartify(),
+      }, 'options.fonts[$i]');
+      fonts[key] = (handle as JSBoxedDartObject).toDart as Im4Font;
+    }
+  }
   return Im4Renderer(
+    fonts: fonts,
     font: font == null ? null : (font as JSBoxedDartObject).toDart as Im4Font,
     antiAlias: antiAlias == null || (antiAlias as JSBoolean).toDart,
   ).render(
