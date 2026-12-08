@@ -67,6 +67,21 @@ class Im4Palette {
     };
   }
 
+  /// The colour of a document palette entry: a profile colour id for a
+  /// fixed profile, an index into [Im4DynamicPalette.global512] for a
+  /// dynamic one.
+  static Im4Color colorOfEntry(PaletteProfile profile, int entry) {
+    final colors = profile.isDynamic
+        ? Im4DynamicPalette.global512
+        : colorsFor(profile);
+    if (entry < 0 || entry >= colors.length) {
+      throw Im4InvalidInputException(
+        'Palette entry $entry is outside ${profile.name}',
+      );
+    }
+    return colors[entry];
+  }
+
   static const List<Im4Color> mono = [
     Im4Color(0xffffffff),
     Im4Color(0xff000000),

@@ -1,0 +1,67 @@
+// Checks the JavaScript build against fixtures written by the Dart library:
+//
+//   bash tool/build_js.sh
+//   dart run tool/js_fixtures.dart > build/fixtures.json
+//   node --test js/im4.test.mjs
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const Im4 = require('../build/im4.js');
+const fixtures = JSON.parse(
+  readFileSync(new URL('../build/fixtures.json', import.meta.url), 'utf8'),
+);
+const hex = (bytes) => Buffer.from(bytes).toString('hex');
+const fromHex = (text) => Uint8Array.from(Buffer.from(text, 'hex'));
+
+test('there are fixtures to check', () => {
+  assert.ok(fixtures.length > 40, `only ${fixtures.length} fixtures`);
+});
+
+test('encode produces the bytes the Dart encoder produces', () => {
+  for (const f of fixtures) assert.equal(hex(Im4.encode(f.document)), f.hex, f.name);
+});
+
+test('decode returns what the Dart decoder returns', () => {
+  for (const f of fixtures) assert.deepEqual(Im4.decode(fromHex(f.hex)), f.decoded, f.name);
+});
+
+test('the long form with END in its own byte decodes and shortens', () => {
+  let longForms = 0;
+  for (const f of fixtures) {
+    const long = Uint8Array.from([...fromHex(f.hex), 0]);
+    let decoded;
+    try {
+      decoded = Im4.decode(long);
+    } catch (e) {
+      // END fitted in the last byte, so there is no long form to add.
+      assert.equal(e.kind, 'invalid', f.name);
+      continue;
+    }
+    longForms++;
+    assert.deepEqual(decoded, f.decoded, f.name);
+    assert.equal(hex(Im4.shortestForm(long)), f.hex, f.name);
+  }
+  assert.ok(longForms > 0, 'no fixture had a long form');
+});
+
+test('errors carry a kind', () => {
+  assert.throws(() => Im4.encode({ width: 1.5 }), { name: 'Im4Error', kind: 'input' });
+  assert.throws(() => Im4.decode(new Uint8Array(0)), { name: 'Im4Error', kind: 'invalid' });
+  // Mode 2 is reserved: an unsupported format, not damage.
+  assert.throws(() => Im4.decode(Uint8Array.of(0x02, 0x00, 0x00)), {
+    name: 'Im4Error',
+    kind: 'unsupported',
+  });
+});
+
+test('palette helpers', () => {
+  assert.equal(Im4.version, 4);
+  assert.equal(Im4.colorOf('master8', 2) >>> 0, 0xff000000);
+  const master8 = Im4.profiles.master8;
+  assert.equal(master8.colors.length, 8);
+  assert.equal(master8.black, 2);
+});

@@ -4,6 +4,7 @@ library;
 
 export 'src/codec.dart';
 export 'src/color.dart';
+export 'src/json.dart';
 export 'src/model.dart';
 export 'src/palette.dart';
 export 'src/types.dart'

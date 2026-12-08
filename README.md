@@ -60,11 +60,67 @@ command bits.
 In Meshtastic, a document travels in the `im4` field of a `PacketMedia`
 message on portnum 80 (`PACKET_MEDIA_APP`).
 
+## JavaScript
+
+`tool/build_js.sh` compiles the library with `dart compile js` into a single
+file, `build/im4.js`. CI uploads it as the `im4.js` artifact. Load it with a
+`<script>` tag, which sets `globalThis.Im4`, or with `require` in Node.
+
+```js
+const Im4 = require('./im4.js');
+
+const bytes = Im4.encode({
+  width: 64,
+  height: 64,
+  profile: 'master8',
+  palette: [Im4.profiles.master8.white, Im4.profiles.master8.black],
+  background: 0,
+  initialStyle: { stroke: 1 },
+  figures: [{ type: 'line', start: [4, 4], end: [60, 60], style: { stroke: 1 } }],
+});
+const document = Im4.decode(bytes);
+```
+
+| Member | Description |
+| --- | --- |
+| `encode(document, { compression })` | Returns a `Uint8Array`. `compression` is `high`, `normal` (default) or `extreme`. |
+| `decode(bytes)` | Returns a document object. |
+| `shortestForm(bytes)` | Returns the shortest encoding of valid input. |
+| `colorOf(profile, entry)` | Returns the ARGB colour of a palette entry. |
+| `profiles` | Per profile: `dynamic`, `colors` (ARGB), `white` and `black` entries. |
+| `version` | The im4 format version, 4. |
+
+Errors are thrown as `Im4.Im4Error` with a `kind`: `input` (bad document
+object), `invalid` (damaged bytes), `unsupported` (reserved mode or command,
+or a text language without tables) or `error`.
+
+A document object has `mode` (`vector`, `mixed` or `raster`; default `vector`), `width`, `height`,
+`profile`, `palette` (profile palette entries), `background`, `initialStyle`
+and `figures`. Colours in styles, `background` and `initialStyle` index
+`palette`. A style is `{ fill, stroke, strokeWidth }`. Points are `[x, y]`.
+Figures carry `type`, a `style`, and `visible: false` when hidden:
+
+| `type` | Fields |
+| --- | --- |
+| `dot` | `point` |
+| `line` | `start`, `end` |
+| `rect`, `ellipse` | `first`, `second`, `third` |
+| `path` | `points`, `closed` |
+| `wave` | `start`, `end`, `depth`, `closed` |
+| `text` | `origin`, `width` (optional), `fontSize`, `align` (`left`, `center`, `right`), `text` |
+| `raster` | `x`, `y`, `width`, `height`, `pixels`, `transparent` (no `style`); pixels are profile colour ids |
+| `group` | `figures`, optional `style` |
+
+Dart code can use the same shape through `Im4Json`.
+
 ## Development
 
 ```sh
 dart pub get
 dart test
+bash tool/build_js.sh
+dart run tool/js_fixtures.dart > build/fixtures.json
+node --test js/im4.test.mjs
 ```
 
 ## Credits
