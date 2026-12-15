@@ -187,6 +187,12 @@ In Meshtastic, `PacketMedia.im4_area` carries the area in 1e-7 degrees
 (`north_i`, `west_i`, `east_i`); `fromE7` and `northE7`, `westE7`, `eastE7`
 convert. A client that cannot show the image on a map draws it on its own.
 
+`dart run example/radar.dart` builds a made-up storm radar image over Lawton,
+OK: a 48 × 48 rgb4096 raster in radar colours and a tornado warning polygon
+placed from latitudes and longitudes, 180 bytes, or 200 as a `PacketMedia`
+with its area. It then prints where a client puts it on the map and writes
+the image alone as a PNG.
+
 ## Text fonts (draft)
 
 im4 has a command, not yet agreed with other im4 implementations,
