@@ -132,10 +132,36 @@ Im4Document _mixed() => Im4Document(
   ],
 );
 
+/// A raster layer and a figure in 12-bit colours.
+Im4Document _rgb4096() => Im4Document(
+  mode: Im4Mode.mixed,
+  width: 16,
+  height: 12,
+  paletteProfile: PaletteProfile.rgb4096,
+  palette: const <int>[0xfff, 0x000, 0x48c],
+  backgroundColor: 0,
+  initialStyle: const Im4Style(strokeColor: 1),
+  figures: <Im4Figure>[
+    Im4RasterLayer(
+      x: 1,
+      y: 1,
+      width: 4,
+      height: 3,
+      pixels: const <int>[
+        0xf00, 0xe31, 0xd52, 0xc73, //
+        0x0a5, 0x1b6, 0x2c7, 0x3d8, //
+        0x05f, 0x16e, 0x27d, 0x38c,
+      ],
+    ),
+    const Im4Dot(point: Im4Point(10, 8), style: Im4Style(strokeColor: 2)),
+  ],
+);
+
 void main() {
   final random = math.Random(4);
   final documents = <(String, Im4Document)>[
     ('mixed', _mixed()),
+    ('rgb4096', _rgb4096()),
     for (var i = 0; i < 60; i++) ('random$i', _randomDocument(random, i)),
   ];
   final font = Im4Font.parse(

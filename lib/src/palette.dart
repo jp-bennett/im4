@@ -21,6 +21,7 @@ class Im4Palette {
       PaletteProfile.master32 => 3,
       PaletteProfile.grayscale32 => 31,
       PaletteProfile.master64 => 7,
+      PaletteProfile.rgb4096 => 0x000,
       _ => throw Im4InvalidInputException(
         'Palette profile $profile is not fixed',
       ),
@@ -41,6 +42,7 @@ class Im4Palette {
       PaletteProfile.master32 => 0,
       PaletteProfile.grayscale32 => 0,
       PaletteProfile.master64 => 0,
+      PaletteProfile.rgb4096 => 0xfff,
       _ => throw Im4InvalidInputException(
         'Palette profile $profile is not fixed',
       ),
@@ -61,6 +63,7 @@ class Im4Palette {
       PaletteProfile.master32 => master32,
       PaletteProfile.grayscale32 => grayscale32,
       PaletteProfile.master64 => master64,
+      PaletteProfile.rgb4096 => rgb4096,
       _ => throw Im4InvalidInputException(
         'Palette profile $profile is not fixed',
       ),
@@ -81,6 +84,16 @@ class Im4Palette {
     }
     return colors[entry];
   }
+
+  /// Every colour with 4 bits per channel; entry `0xRGB` is
+  /// (R×17, G×17, B×17).
+  static final List<Im4Color> rgb4096 = List<Im4Color>.unmodifiable(
+    List<Im4Color>.generate(4096, (entry) {
+      final r = (entry >> 8) * 17, g = ((entry >> 4) & 15) * 17;
+      final b = (entry & 15) * 17;
+      return Im4Color(0xff000000 | (r << 16) | (g << 8) | b);
+    }),
+  );
 
   static const List<Im4Color> mono = [
     Im4Color(0xffffffff),

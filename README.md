@@ -40,7 +40,8 @@ The same code runs as `dart run example/main.dart`.
 - `encode` returns the shortest encoding of a document.
 - `decode` reads exactly one document; any byte after it is an error.
   Damaged input throws `Im4InvalidPayloadException`. A reserved mode or
-  command, or text in a language this build has no tables for, throws
+  command, a palette profile this build does not know, or text in a
+  language this build has no tables for, throws
   `Im4UnsupportedFormatException`.
 - `shortestForm` returns the shortest encoding of valid input. Use it before
   comparing or hashing documents.
@@ -89,6 +90,33 @@ The renderer is pure Dart and draws as follows:
 Glyph shapes are not part of the format, so other clients may draw text
 differently. [Inter](https://github.com/rsms/inter) draws it closest to the
 reference app.
+
+## Exact colours (draft)
+
+`PaletteProfile.rgb4096` allows any colour with 4 bits per channel: palette
+entry `0xRGB` is the colour (R×17, G×17, B×17). Raster layer pixels and
+figure colours are entries in the same form. Use it for photos, where a
+fixed table has no colour close to many real ones.
+
+```dart
+final layer = Im4RasterLayer(
+  x: 0, y: 0, width: 2, height: 1,
+  pixels: const [0xd52, 0x38c], // two colours from the photo
+);
+```
+
+The 4-bit profile field has no room for a 17th profile, so documents in
+`rgb4096` use the extended header:
+
+| Bits | Field |
+| --- | --- |
+| 2 | mode `3`: extended header |
+| 2 | mode (`0` vector, `1` mixed) |
+| compact uint | palette profile − 16; for `rgb4096` the three bits `000` |
+
+The dimensions and the rest of the document follow as usual. Colour
+references are 12 bits. Decoders without the extended header reject such
+a document as unsupported, as they do any reserved mode.
 
 ## Document ending
 

@@ -97,6 +97,23 @@ void main() {
     expect(Im4Json.toDocument(json).width, 128);
   });
 
+  test('the rgb4096 profile survives JSON', () {
+    final document = Im4Document(
+      width: 8,
+      height: 8,
+      paletteProfile: PaletteProfile.rgb4096,
+      palette: const <int>[0xfff, 0x48c],
+      backgroundColor: 1,
+      initialStyle: const Im4Style(strokeColor: 0),
+      figures: const <Im4Figure>[],
+    );
+    final json = Im4Json.fromDocument(document);
+    expect(json['profile'], 'rgb4096');
+    final back = Im4Json.toDocument(json);
+    expect(back.paletteProfile, PaletteProfile.rgb4096);
+    expect(back.palette, <int>[0xfff, 0x48c]);
+  });
+
   test('bad JSON names the field', () {
     Matcher refusedAt(String path) => throwsA(
       isA<Im4InvalidInputException>().having(
