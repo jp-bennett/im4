@@ -101,6 +101,7 @@ abstract final class Im4Json {
         :final fontSize,
         :final align,
         :final text,
+        :final font,
       ) =>
         <String, Object?>{
           'type': 'text',
@@ -109,6 +110,12 @@ abstract final class Im4Json {
           'fontSize': fontSize,
           'align': align.name,
           'text': text,
+          if (font != Im4TextFont.regular)
+            'font': <String, Object?>{
+              'family': font.family.name,
+              'bold': font.bold,
+              'italic': font.italic,
+            },
         },
       Im4RasterLayer(
         :final x,
@@ -201,6 +208,9 @@ abstract final class Im4Json {
           '$path.align',
         ),
         text: _string(map['text'], '$path.text'),
+        font: map['font'] == null
+            ? Im4TextFont.regular
+            : toFont(map['font'], '$path.font'),
         style: style(),
         visible: visible,
       ),
@@ -220,6 +230,23 @@ abstract final class Im4Json {
       ),
       _ => throw Im4InvalidInputException('$path.type: unknown type $type'),
     };
+  }
+
+  /// Reads a text font: `{family, bold, italic}`, each optional, with the
+  /// family `sans`, `serif` or `monospace`. [path] names it in errors.
+  static Im4TextFont toFont(Object? json, [String path = 'font']) {
+    final map = _map(json, path);
+    return Im4TextFont(
+      family: _enum(
+        Im4FontFamily.values,
+        map['family'] ?? Im4FontFamily.sans.name,
+        '$path.family',
+      ),
+      bold: map['bold'] == null ? false : _bool(map['bold'], '$path.bold'),
+      italic: map['italic'] == null
+          ? false
+          : _bool(map['italic'], '$path.italic'),
+    );
   }
 
   static Im4Style _toStyle(Object? json, String path) {

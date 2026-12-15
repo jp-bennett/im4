@@ -279,6 +279,43 @@ class Im4Wave extends Im4Figure {
 
 enum Im4TextAlign { left, center, right }
 
+/// A generic font family. Fonts are not transmitted: each client draws with
+/// a font it has of this family.
+enum Im4FontFamily { sans, serif, monospace }
+
+/// The font a text figure asks for: a family, and whether it is bold or
+/// italic. A client without a matching font uses the closest it has.
+class Im4TextFont {
+  final Im4FontFamily family;
+  final bool bold;
+  final bool italic;
+
+  const Im4TextFont({
+    this.family = Im4FontFamily.sans,
+    this.bold = false,
+    this.italic = false,
+  });
+
+  /// Sans, neither bold nor italic: what text uses until a document says
+  /// otherwise.
+  static const Im4TextFont regular = Im4TextFont();
+
+  @override
+  bool operator ==(Object other) =>
+      other is Im4TextFont &&
+      other.family == family &&
+      other.bold == bold &&
+      other.italic == italic;
+
+  @override
+  int get hashCode => Object.hash(family, bold, italic);
+
+  @override
+  String toString() =>
+      'Im4TextFont(${family.name}${bold ? ', bold' : ''}'
+      '${italic ? ', italic' : ''})';
+}
+
 /// A block of text drawn inside a rectangular area.
 ///
 /// [origin] is the top-left corner of that area and lines grow downward.
@@ -298,6 +335,7 @@ class Im4Text extends Im4Figure {
   final int fontSize;
   final Im4TextAlign align;
   final String text;
+  final Im4TextFont font;
 
   const Im4Text({
     required this.origin,
@@ -305,6 +343,7 @@ class Im4Text extends Im4Figure {
     required this.align,
     required this.text,
     this.width,
+    this.font = Im4TextFont.regular,
     required super.style,
     super.visible,
   });
@@ -330,6 +369,7 @@ class Im4Text extends Im4Figure {
     int? fontSize,
     Im4TextAlign? align,
     String? text,
+    Im4TextFont? font,
     Im4Style? style,
     bool? visible,
   }) {
@@ -339,6 +379,7 @@ class Im4Text extends Im4Figure {
       fontSize: fontSize ?? this.fontSize,
       align: align ?? this.align,
       text: text ?? this.text,
+      font: font ?? this.font,
       style: style ?? this.style,
       visible: visible ?? this.visible,
     );
