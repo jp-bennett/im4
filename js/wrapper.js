@@ -21,6 +21,10 @@ function bytesOf(value) {
   return Uint8Array.from(value);
 }
 
+function layerOf(value) {
+  return Array.isArray(value) || value instanceof ArrayBuffer ? bytesOf(value) : value;
+}
+
 var Im4 = Object.freeze({
   /** The im4 format version this build reads and writes. */
   version: raw.version,
@@ -37,6 +41,14 @@ var Im4 = Object.freeze({
   /** Returns the shortest form of valid document bytes, for comparing or hashing. */
   shortestForm: function (bytes) {
     return unwrap(raw.shortestForm(bytesOf(bytes)));
+  },
+  /**
+   * The base ID of document bytes: the first 4 bytes of the SHA-256 of their
+   * shortest form, read big-endian. A later document names its base by this
+   * value (in Meshtastic, PacketMedia.im4_base).
+   */
+  baseId: function (bytes) {
+    return unwrap(raw.baseId(bytesOf(bytes)));
   },
   /** Reads a TrueType (.ttf) font for drawing text; returns a handle for render. */
   loadFont: function (bytes) {
@@ -55,6 +67,20 @@ var Im4 = Object.freeze({
   renderPng: function (document, options) {
     if (Array.isArray(document) || document instanceof ArrayBuffer) document = bytesOf(document);
     return unwrap(raw.renderPng(document, options || {}));
+  },
+  /**
+   * Draws an array of layers (document objects or bytes), each over the
+   * ones before: the first sets the size and later layers are scaled to cover
+   * it. Options and result as for render.
+   */
+  renderLayers: function (layers, options) {
+    if (Array.isArray(layers)) layers = layers.map(layerOf);
+    return unwrap(raw.renderLayers(layers, options || {}));
+  },
+  /** As renderLayers, but returns a PNG file as a Uint8Array. */
+  renderLayersPng: function (layers, options) {
+    if (Array.isArray(layers)) layers = layers.map(layerOf);
+    return unwrap(raw.renderLayersPng(layers, options || {}));
   },
   /** ARGB colour of a document palette entry in the named profile. */
   colorOf: function (profile, entry) {

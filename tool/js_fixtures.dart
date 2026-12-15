@@ -132,6 +132,33 @@ Im4Document _mixed() => Im4Document(
   ],
 );
 
+/// A 16 x 16 layer without a background, drawn over the 32 x 32 mixed
+/// fixture: a raster cell pattern and a diagonal line.
+Im4Document _overlay() => Im4Document(
+  mode: Im4Mode.mixed,
+  width: 16,
+  height: 16,
+  paletteProfile: PaletteProfile.master8,
+  palette: const <int>[0, 3],
+  backgroundColor: null,
+  initialStyle: const Im4Style(strokeColor: 1),
+  figures: <Im4Figure>[
+    Im4RasterLayer(
+      x: 5,
+      y: 5,
+      width: 3,
+      height: 2,
+      pixels: const <int>[3, 0, 3, 0, 3, 0],
+      transparentColor: 0,
+    ),
+    const Im4Line(
+      start: Im4Point(1, 14),
+      end: Im4Point(14, 1),
+      style: Im4Style(strokeColor: 1),
+    ),
+  ],
+);
+
 void main() {
   final random = math.Random(4);
   final documents = <(String, Im4Document)>[
@@ -154,6 +181,17 @@ void main() {
       'document': Im4Json.fromDocument(document),
       'hex': _hex(bytes),
       'decoded': Im4Json.fromDocument(_codec.decode(bytes)),
+      'baseId': _codec.baseId(bytes),
+      if (name == 'mixed')
+        'layers': <String, Object?>{
+          'update': Im4Json.fromDocument(_overlay()),
+          'render': base64.encode(
+            const Im4Renderer().renderLayers([
+              document,
+              _overlay(),
+            ], scale: 2).toRgba(),
+          ),
+        },
       if (fixtures.length < _rendered)
         'render': <String, Object?>{
           'plain': base64.encode(

@@ -86,6 +86,30 @@ test('render draws what the Dart renderer draws', () => {
   assert.equal(checked, 24);
 });
 
+test('baseId returns the Dart base ID', () => {
+  for (const f of fixtures) assert.equal(Im4.baseId(fromHex(f.hex)), f.baseId, f.name);
+  assert.throws(() => Im4.baseId(Uint8Array.of(0xff, 0xff)), { kind: 'unsupported' });
+});
+
+test('renderLayers draws what the Dart renderer draws', () => {
+  const f = fixtures.find((f) => f.layers);
+  const expected = Buffer.from(f.layers.render, 'base64');
+  const drawn = Im4.renderLayers([fromHex(f.hex), f.layers.update], { scale: 2 });
+  assert.equal(drawn.width * drawn.height * 4, expected.length);
+  let worst = 0;
+  for (let i = 0; i < expected.length; i++) {
+    worst = Math.max(worst, Math.abs(expected[i] - drawn.rgba[i]));
+  }
+  assert.ok(worst <= 2, `a channel differs by ${worst}`);
+  const png = Im4.renderLayersPng([f.document, f.layers.update], { scale: 2 });
+  assert.equal(hex(png.subarray(0, 8)), '89504e470d0a1a0a');
+  assert.throws(() => Im4.renderLayers(f.document), { kind: 'input' });
+  assert.throws(
+    () => Im4.renderLayers([f.document, { ...f.layers.update, width: 8 }]),
+    { kind: 'input' },
+  );
+});
+
 test('renderPng returns a PNG file', () => {
   const png = Im4.renderPng(fixtures[0].document, { scale: 3 });
   assert.equal(hex(png.subarray(0, 8)), '89504e470d0a1a0a');

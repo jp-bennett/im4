@@ -45,28 +45,46 @@ final class Im4Renderer {
       (fontSize * (_capHeight + 2 * _descent)).ceil();
 
   /// Draws [document] with each cell [scale] × [scale] pixels.
-  Im4Bitmap render(Im4Document document, {int scale = 1}) {
+  Im4Bitmap render(Im4Document document, {int scale = 1}) =>
+      renderLayers([document], scale: scale);
+
+  /// Draws [layers] in order, each over the ones before it, such as storm
+  /// radar over a map. The first layer sets the size, with each of its cells
+  /// [scale] × [scale] pixels; every later layer is scaled to cover it
+  /// exactly. A layer without a background lets the layers below show.
+  ///
+  /// Throws [Im4InvalidInputException] when [layers] is empty or a layer's
+  /// aspect ratio differs from the first's.
+  Im4Bitmap renderLayers(List<Im4Document> layers, {int scale = 1}) {
     if (scale < 1 || scale > 64) {
       throw Im4InvalidInputException('Scale must be 1 to 64, not $scale');
     }
-    final bitmap = Im4Bitmap(document.width * scale, document.height * scale);
-    final painter = _Painter(
-      this,
-      document,
-      scale.toDouble(),
-      Rasterizer(
-        bitmap.width,
-        bitmap.height,
-        bitmap.argb,
-        antiAlias: antiAlias,
-      ),
-    );
-    final background = painter.color(document.backgroundColor);
-    if (background != null) {
-      painter.raster.fillRect(0, 0, bitmap.width, bitmap.height, background);
+    if (layers.isEmpty) {
+      throw const Im4InvalidInputException('No layers to draw');
     }
-    for (final figure in document.figures) {
-      painter.figure(figure);
+    final first = layers.first;
+    final bitmap = Im4Bitmap(first.width * scale, first.height * scale);
+    final raster = Rasterizer(
+      bitmap.width,
+      bitmap.height,
+      bitmap.argb,
+      antiAlias: antiAlias,
+    );
+    for (final layer in layers) {
+      if (layer.width * first.height != layer.height * first.width) {
+        throw Im4InvalidInputException(
+          'A ${layer.width}x${layer.height} layer cannot cover a '
+          '${first.width}x${first.height} one',
+        );
+      }
+      final painter = _Painter(this, layer, bitmap.width / layer.width, raster);
+      final background = painter.color(layer.backgroundColor);
+      if (background != null) {
+        raster.fillRect(0, 0, bitmap.width, bitmap.height, background);
+      }
+      for (final figure in layer.figures) {
+        painter.figure(figure);
+      }
     }
     return bitmap;
   }
@@ -214,15 +232,22 @@ final class _Painter {
         :final pixels,
         :final transparentColor,
       ):
-        final s = scale.toInt();
+        // Cell edges are rounded, so cells tile without gaps or overlaps
+        // at any scale, including the fractional scales of layers.
+        int edge(int cells) => (cells * scale).round();
         for (var row = 0; row < height; row++) {
           for (var col = 0; col < width; col++) {
             final value = pixels[row * width + col];
             if (value == transparentColor) continue;
             final c = profileColor(value);
             if (c == null) continue;
-            final px = (x + col) * s, py = (y + row) * s;
-            raster.fillRect(px, py, px + s, py + s, c);
+            raster.fillRect(
+              edge(x + col),
+              edge(y + row),
+              edge(x + col + 1),
+              edge(y + row + 1),
+              c,
+            );
           }
         }
     }

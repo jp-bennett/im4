@@ -48,10 +48,15 @@ int _compressionLevel(JSAny? options) {
   };
 }
 
-Im4Bitmap _render(JSAny? document, JSAny? options) {
-  final doc = document.instanceOfString('Uint8Array')
-      ? _codec.decode((document as JSUint8Array).toDart)
-      : Im4Json.toDocument(document.dartify());
+Im4Document _document(JSAny? document) =>
+    document.instanceOfString('Uint8Array')
+    ? _codec.decode((document as JSUint8Array).toDart)
+    : Im4Json.toDocument(document.dartify());
+
+Im4Bitmap _render(JSAny? document, JSAny? options) =>
+    _renderLayers([_document(document)], options);
+
+Im4Bitmap _renderLayers(List<Im4Document> layers, JSAny? options) {
   final object = options as JSObject?;
   final scale = object?['scale'];
   final antiAlias = object?['antiAlias'];
@@ -64,11 +69,23 @@ Im4Bitmap _render(JSAny? document, JSAny? options) {
   return Im4Renderer(
     font: font == null ? null : (font as JSBoxedDartObject).toDart as Im4Font,
     antiAlias: antiAlias == null || (antiAlias as JSBoolean).toDart,
-  ).render(
-    doc,
+  ).renderLayers(
+    layers,
     scale: scale == null ? 1 : (scale as JSNumber).toDartDouble.toInt(),
   );
 }
+
+List<Im4Document> _layers(JSAny? layers) {
+  if (layers == null || !layers.isA<JSArray>()) {
+    throw const Im4InvalidInputException('layers: expected an array');
+  }
+  return [for (final layer in (layers as JSArray).toDart) _document(layer)];
+}
+
+JSObject _bitmap(Im4Bitmap bitmap) => JSObject()
+  ..['width'] = bitmap.width.toJS
+  ..['height'] = bitmap.height.toJS
+  ..['rgba'] = bitmap.toRgba().toJS;
 
 PaletteProfile _profile(String name) => PaletteProfile.values.firstWhere(
   (profile) => profile.name == name,
@@ -105,13 +122,18 @@ void main() {
     ..['loadFont'] = ((JSUint8Array bytes) => _guard(
       () => Im4Font.parse(bytes.toDart).toJSBox,
     )).toJS
-    ..['render'] = ((JSAny? document, JSAny? options) => _guard(() {
-      final bitmap = _render(document, options);
-      return JSObject()
-        ..['width'] = bitmap.width.toJS
-        ..['height'] = bitmap.height.toJS
-        ..['rgba'] = bitmap.toRgba().toJS;
-    })).toJS
+    ..['baseId'] = ((JSUint8Array bytes) => _guard(
+      () => _codec.baseId(bytes.toDart).toJS,
+    )).toJS
+    ..['render'] = ((JSAny? document, JSAny? options) => _guard(
+      () => _bitmap(_render(document, options)),
+    )).toJS
+    ..['renderLayers'] = ((JSAny? layers, JSAny? options) => _guard(
+      () => _bitmap(_renderLayers(_layers(layers), options)),
+    )).toJS
+    ..['renderLayersPng'] = ((JSAny? layers, JSAny? options) => _guard(
+      () => _renderLayers(_layers(layers), options).toPng().toJS,
+    )).toJS
     ..['renderPng'] = ((JSAny? document, JSAny? options) => _guard(
       () => _render(document, options).toPng().toJS,
     )).toJS
