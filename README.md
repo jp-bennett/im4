@@ -118,6 +118,35 @@ The dimensions and the rest of the document follow as usual. Colour
 references are 12 bits. Decoders without the extended header reject such
 a document as unsupported, as they do any reserved mode.
 
+## Layers
+
+A document can be drawn over an earlier one, its base: for example storm
+radar over a map that was sent once. The base travels on its own; the
+document drawn over it names it by its base ID.
+
+```dart
+final id = codec.baseId(baseBytes); // sent with each update
+final bitmap = renderer.renderLayers([base, update], scale: 6);
+```
+
+- `baseId(bytes)` is the first 4 bytes of the SHA-256 digest of the
+  document's shortest form, read as a big-endian unsigned integer. Both
+  encodings of a document have the same ID.
+- `renderLayers` draws the layers in order. The first sets the size, with
+  each cell `scale` × `scale` pixels; each later layer is scaled to cover it
+  exactly, so a 32 × 32 radar layer can lie over a 64 × 64 map. Layers must
+  have the first layer's aspect ratio. A layer without a background lets the
+  layers below show; one with a background covers them.
+- Raster cells drawn at a fractional scale have their edges rounded to whole
+  pixels, so they tile without gaps.
+- Put anything that must stay readable, such as labels, in the upper layer:
+  the base is always drawn underneath.
+
+In Meshtastic, `PacketMedia.im4_base` carries the base ID next to `im4`.
+A receiver without the base, or with a base whose aspect ratio differs,
+draws the document alone. Meshtastic cannot ask for a missed packet, so
+senders repeat the base from time to time.
+
 ## Document ending
 
 The document has no length field; the container supplies its byte length.
@@ -161,6 +190,9 @@ const document = Im4.decode(bytes);
 | `shortestForm(bytes)` | Returns the shortest encoding of valid input. |
 | `render(document, { scale, antiAlias, font })` | Draws a document object or document bytes; returns `{ width, height, rgba }`, ready for `ImageData`. |
 | `renderPng(document, options)` | As `render`, but returns a PNG file. |
+| `renderLayers(layers, options)` | Draws an array of document objects or bytes, each over the ones before (see [Layers](#layers)); options and result as for `render`. |
+| `renderLayersPng(layers, options)` | As `renderLayers`, but returns a PNG file. |
+| `baseId(bytes)` | Returns the base ID of document bytes, a number. |
 | `loadFont(bytes)` | Reads a `.ttf` font for `render`'s `font` option. |
 | `colorOf(profile, entry)` | Returns the ARGB colour of a palette entry. |
 | `profiles` | Per profile: `dynamic`, `colors` (ARGB), `white` and `black` entries. |

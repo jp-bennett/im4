@@ -5,6 +5,7 @@ import 'txt/txt.dart';
 import 'palette.dart';
 import 'types.dart';
 import 'raster_codec.dart';
+import 'sha256.dart';
 import 'model.dart';
 
 class Im4Codec {
@@ -119,6 +120,23 @@ class Im4Codec {
     return Uint8List.fromList(
       Uint8List.sublistView(bytes, 0, (decoded.contentBits + 7) >> 3),
     );
+  }
+
+  /// The base ID of the document in [bytes]: the first 4 bytes of the
+  /// SHA-256 digest of its shortest form, read as a big-endian unsigned
+  /// integer.
+  ///
+  /// A later document names this one as the base it is drawn over by this
+  /// value (in Meshtastic, `PacketMedia.im4_base`). Both encodings of a
+  /// document, with or without the optional END byte, have the same ID.
+  /// Throws like [decode] when [bytes] is not one valid document.
+  int baseId(Uint8List bytes) {
+    final digest = sha256(shortestForm(bytes));
+    return ((digest[0] << 24) |
+            (digest[1] << 16) |
+            (digest[2] << 8) |
+            digest[3]) >>>
+        0;
   }
 
   _DecodedV4CanonicalDocument _decode(Uint8List bytes) {
