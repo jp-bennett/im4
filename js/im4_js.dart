@@ -111,6 +111,39 @@ JSObject _bitmap(Im4Bitmap bitmap) => JSObject()
   ..['height'] = bitmap.height.toJS
   ..['rgba'] = bitmap.toRgba().toJS;
 
+/// A map area from `{north, west, east}` in degrees or `{northI, westI,
+/// eastI}` in 1e-7 degrees, as PacketMedia.im4_area decodes.
+Im4MapArea _area(JSAny? area) {
+  final map = area.dartify();
+  if (map is! Map) {
+    throw const Im4InvalidInputException('area: expected an object');
+  }
+  double field(String degrees, String e7) {
+    final d = map[degrees], i = map[e7];
+    if (d is num) return d.toDouble();
+    if (i is num) return i / 1e7;
+    throw Im4InvalidInputException('area.$degrees: expected a number');
+  }
+
+  return Im4MapArea(
+    north: field('north', 'northI'),
+    west: field('west', 'westI'),
+    east: field('east', 'eastI'),
+  );
+}
+
+int _int(JSAny? value, String name) {
+  final v = value.dartify();
+  if (v is num && v == v.roundToDouble()) return v.toInt();
+  throw Im4InvalidInputException('$name: expected a whole number');
+}
+
+double _double(JSAny? value, String name) {
+  final v = value.dartify();
+  if (v is num) return v.toDouble();
+  throw Im4InvalidInputException('$name: expected a number');
+}
+
 PaletteProfile _profile(String name) => PaletteProfile.values.firstWhere(
   (profile) => profile.name == name,
   orElse: () => throw Im4InvalidInputException('Unknown profile $name'),
@@ -161,6 +194,45 @@ void main() {
     ..['renderPng'] = ((JSAny? document, JSAny? options) => _guard(
       () => _render(document, options).toPng().toJS,
     )).toJS
+    ..['mapAreaEdges'] = ((JSAny? area, JSAny? width, JSAny? height) => _guard(
+      () {
+        final a = _area(area);
+        final south = a.southFor(_int(width, 'width'), _int(height, 'height'));
+        return JSObject()
+          ..['north'] = a.north.toJS
+          ..['west'] = a.west.toJS
+          ..['south'] = south.toJS
+          ..['east'] = a.east.toJS;
+      },
+    )).toJS
+    ..['mapAreaLatLon'] =
+        ((JSAny? area, JSAny? width, JSAny? height, JSAny? x, JSAny? y) =>
+                _guard(() {
+                  final p = _area(area).latLonAt(
+                    _double(x, 'x'),
+                    _double(y, 'y'),
+                    _int(width, 'width'),
+                    _int(height, 'height'),
+                  );
+                  return JSObject()
+                    ..['lat'] = p.lat.toJS
+                    ..['lon'] = p.lon.toJS;
+                }))
+            .toJS
+    ..['mapAreaCell'] =
+        ((JSAny? area, JSAny? width, JSAny? height, JSAny? lat, JSAny? lon) =>
+                _guard(() {
+                  final c = _area(area).cellAt(
+                    _double(lat, 'lat'),
+                    _double(lon, 'lon'),
+                    _int(width, 'width'),
+                    _int(height, 'height'),
+                  );
+                  return JSObject()
+                    ..['x'] = c.x.toJS
+                    ..['y'] = c.y.toJS;
+                }))
+            .toJS
     ..['colorOf'] = ((JSString profile, JSNumber entry) => _guard(
       () => Im4Palette.colorOfEntry(
         _profile(profile.toDart),

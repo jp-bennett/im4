@@ -153,6 +153,40 @@ A receiver without the base, or with a base whose aspect ratio differs,
 draws the document alone. Meshtastic cannot ask for a missed packet, so
 senders repeat the base from time to time.
 
+## Map areas
+
+An image can be pinned to the map, so a client draws it over its own map
+tiles: for example radar and warning outlines over the area they cover.
+`Im4MapArea` is that rectangle in Web Mercator, the projection of map tiles,
+in which the image's cells stay square. It holds the top edge's latitude and
+the left and right edges' longitudes; the bottom edge follows from the
+image's aspect ratio.
+
+```dart
+final area = Im4MapArea.fromE7(media.im4Area.northI, media.im4Area.westI,
+    media.im4Area.eastI);
+final south = area.southFor(doc.width, doc.height); // for a ground overlay
+final corner = area.latLonOfPoint(path.points.first, doc.width, doc.height);
+final cell = area.pointAt(34.6036, -98.3959, doc.width, doc.height); // sender
+```
+
+- Positions on the image are in cells from its top-left corner: the image
+  spans `0..width` across and `0..height` down, and an im4 point `(x, y)` is
+  the centre of its cell, `(x + 0.5, y + 0.5)`. `latLonAt` and `cellAt`
+  convert between positions and latitude and longitude; `latLonOfPoint` and
+  `pointAt` do the same for im4 points.
+- Rows are spaced in Web Mercator, not evenly in latitude: halfway down a
+  48 × 48 image over Lawton, OK is 90 m from the average of its edge
+  latitudes.
+- An area whose `east` is less than its `west` crosses the 180th meridian.
+- Map ground-overlay APIs take the four edges. For outlines that keep their
+  width on screen at any zoom, a client can draw an im4 path as a native map
+  line through the latitudes and longitudes of its points.
+
+In Meshtastic, `PacketMedia.im4_area` carries the area in 1e-7 degrees
+(`north_i`, `west_i`, `east_i`); `fromE7` and `northE7`, `westE7`, `eastE7`
+convert. A client that cannot show the image on a map draws it on its own.
+
 ## Text fonts (draft)
 
 im4 has a command, not yet agreed with other im4 implementations,
@@ -224,6 +258,9 @@ const document = Im4.decode(bytes);
 | `renderLayers(layers, options)` | Draws an array of document objects or bytes, each over the ones before (see [Layers](#layers)); options and result as for `render`. |
 | `renderLayersPng(layers, options)` | As `renderLayers`, but returns a PNG file. |
 | `baseId(bytes)` | Returns the base ID of document bytes, a number. |
+| `mapAreaEdges(area, width, height)` | Returns `{ north, west, south, east }` in degrees for a `width` × `height` image in `area` (see [Map areas](#map-areas)). `area` is `{ north, west, east }` in degrees or `{ northI, westI, eastI }` in 1e-7 degrees. |
+| `mapAreaLatLon(area, width, height, x, y)` | Returns `{ lat, lon }` of position (`x`, `y`) in cells. |
+| `mapAreaCell(area, width, height, lat, lon)` | Returns `{ x, y }` in cells of a latitude and longitude. |
 | `loadFont(bytes)` | Reads a `.ttf` font for `render`'s `font` option. |
 
 | `loadFont(bytes)` | Reads a `.ttf` font for `render`: `font` is the regular sans font, and `fonts` a list of `{ family, bold, italic, font }` for the others. |

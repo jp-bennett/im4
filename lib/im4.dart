@@ -5,6 +5,7 @@ library;
 export 'src/codec.dart';
 export 'src/color.dart';
 export 'src/json.dart';
+export 'src/map_area.dart';
 export 'src/model.dart';
 export 'src/palette.dart';
 export 'src/render/bitmap.dart';

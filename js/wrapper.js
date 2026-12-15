@@ -84,6 +84,27 @@ var Im4 = Object.freeze({
     if (Array.isArray(layers)) layers = layers.map(layerOf);
     return unwrap(raw.renderLayersPng(layers, options || {}));
   },
+  /**
+   * The edges of an image's map area: { north, west, south, east } in
+   * degrees. area is { north, west, east } in degrees or { northI, westI,
+   * eastI } in 1e-7 degrees, as PacketMedia.im4_area; the south edge follows
+   * from the image's width and height in cells.
+   */
+  mapAreaEdges: function (area, width, height) {
+    return unwrap(raw.mapAreaEdges(area, width, height));
+  },
+  /**
+   * { lat, lon } of position (x, y) in cells on a width x height image in
+   * area; (0, 0) is the north-west corner, and an im4 point (x, y) is at
+   * (x + 0.5, y + 0.5).
+   */
+  mapAreaLatLon: function (area, width, height, x, y) {
+    return unwrap(raw.mapAreaLatLon(area, width, height, x, y));
+  },
+  /** { x, y } in cells of a latitude and longitude: the inverse of mapAreaLatLon. */
+  mapAreaCell: function (area, width, height, lat, lon) {
+    return unwrap(raw.mapAreaCell(area, width, height, lat, lon));
+  },
   /** ARGB colour of a document palette entry in the named profile. */
   colorOf: function (profile, entry) {
     return unwrap(raw.colorOf(profile, entry));

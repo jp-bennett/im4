@@ -136,6 +136,25 @@ test('render picks fonts by family, bold and italic', () => {
   assert.throws(() => Im4.render(text(serifBold), { fonts: [{ family: 'serif' }] }), { kind: 'input' });
 });
 
+test('map area helpers', () => {
+  // Reference values from an independent Python implementation.
+  const area = { north: 34.95, west: -98.85, east: -97.95 };
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} is not ${b}`);
+  const edges = Im4.mapAreaEdges(area, 48, 48);
+  close(edges.south, 34.2090045547);
+  close(edges.north, 34.95);
+  const e7 = Im4.mapAreaEdges({ northI: 349500000, westI: -988500000, eastI: -979500000 }, 48, 48);
+  close(e7.south, 34.2090045547);
+  const centre = Im4.mapAreaLatLon(area, 48, 48, 24, 24);
+  close(centre.lat, 34.5803280354);
+  close(centre.lon, -98.4);
+  const lawton = Im4.mapAreaCell(area, 48, 48, 34.6036, -98.3959);
+  assert.ok(Math.abs(lawton.x - 24.21866667) < 1e-6 && Math.abs(lawton.y - 22.49228944) < 1e-6);
+  assert.throws(() => Im4.mapAreaEdges({ north: 89, west: 0, east: 1 }, 4, 4), { kind: 'input' });
+  assert.throws(() => Im4.mapAreaEdges({ west: 0, east: 1 }, 4, 4), { kind: 'input' });
+  assert.throws(() => Im4.mapAreaEdges(area, 4.5, 4), { kind: 'input' });
+});
+
 test('renderPng returns a PNG file', () => {
   const png = Im4.renderPng(fixtures[0].document, { scale: 3 });
   assert.equal(hex(png.subarray(0, 8)), '89504e470d0a1a0a');
