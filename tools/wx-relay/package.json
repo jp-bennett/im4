@@ -1,0 +1,9 @@
+{
+  "name": "wx-relay",
+  "private": true,
+  "description": "Prototype: relays NWS storm warnings over Meshtastic as text plus an im4 radar card pinned to the map",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

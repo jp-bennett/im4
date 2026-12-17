@@ -193,6 +193,9 @@ placed from latitudes and longitudes, 180 bytes, or 200 as a `PacketMedia`
 with its area. It then prints where a client puts it on the map and writes
 the image alone as a PNG.
 
+[`tools/wx-relay`](tools/wx-relay) is a prototype that relays NWS storm
+warnings over Meshtastic as text plus a live radar card built this way.
+
 ## Text fonts (draft)
 
 im4 has a command, not yet agreed with other im4 implementations,

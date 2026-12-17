@@ -23,6 +23,8 @@ jobs:
       - run: bash tool/build_js.sh
       - run: dart run tool/js_fixtures.dart > build/fixtures.json
       - run: node --test js/im4.test.mjs
+      - run: node --test
+        working-directory: tools/wx-relay
       - uses: actions/upload-artifact@v4
         with:
           name: im4.js
