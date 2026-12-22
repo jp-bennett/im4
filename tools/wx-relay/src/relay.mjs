@@ -22,14 +22,23 @@ export function truncateUtf8(text, limit = TEXT_LIMIT) {
   return out.join('') + '…';
 }
 
+const ATTRIBUTION = '. NWS via mesh relay, unofficial.';
+
+// The attribution always survives: a long area list is shortened instead.
+function withAttribution(text) {
+  return truncateUtf8(text, TEXT_LIMIT - Buffer.byteLength(ATTRIBUTION)) + ATTRIBUTION;
+}
+
 export function warningText(alert) {
   const prefix = alert.test && !/^TEST/.test(alert.headline ?? '') ? 'TEST ' : '';
-  const body = alert.headline ?? `${alert.event} for ${alert.areaDesc} until ${alert.expires}`;
-  return truncateUtf8(`${prefix}${body}. NWS via mesh relay, unofficial.`);
+  // NWS headlines name the office, not the area, so the area is added.
+  const area = alert.areaDesc ? ` for ${alert.areaDesc}` : '';
+  const body = alert.headline ? `${alert.headline}${area}` : `${alert.event}${area} until ${alert.expires}`;
+  return withAttribution(`${prefix}${body}`);
 }
 
 export function cancelText(alert) {
-  return truncateUtf8(`${alert.test ? 'TEST ' : ''}CANCELLED: ${alert.event} for ${alert.areaDesc}. NWS via mesh relay, unofficial.`);
+  return withAttribution(`${alert.test ? 'TEST ' : ''}CANCELLED: ${alert.event} for ${alert.areaDesc}`);
 }
 
 export class Relay {

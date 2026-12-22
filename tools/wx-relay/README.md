@@ -108,5 +108,9 @@ fit 233 bytes. The outline is the warning polygon, in NWS colours.
 - `src/im4.mjs`: loads the im4 JavaScript build from `build/im4.js`
 - `deploy/`: Raspberry Pi setup script, systemd unit, example configuration
 - `fakes/`: a stand-in for `send.py` used by the tests
+- `samples/2026-12-22-lawton/`: what the relay sent during a real storm
+  (Severe Thunderstorm and Tornado Warnings, NWS Norman), recorded with
+  `--dry-run`: texts, `PacketMedia` bytes and `log.jsonl` with each card's
+  area. Test input for clients. Recorded before texts named the area.
 - `test/`: `node --test`; `make_fixtures.py` writes `fixtures.json` from the
   generated protobuf code and Pillow

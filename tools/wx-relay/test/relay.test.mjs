@@ -30,7 +30,7 @@ function harness({ alerts = [], radarAgeS = 60 } = {}) {
 test('a new warning sends its text, then the card as a reply to it', async () => {
   const h = harness({ alerts: [warning('A')] });
   await h.relay.tick();
-  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A. NWS via mesh relay, unofficial.' }, { card: 'A', replyId: 1 }]);
+  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A for Comanche, OK. NWS via mesh relay, unofficial.' }, { card: 'A', replyId: 1 }]);
 });
 
 test('the card repeats every radarEvery seconds, the text does not', async () => {
@@ -48,7 +48,7 @@ test('an update replaces the warning it references', async () => {
   h.state.now = minutes(3);
   h.state.alerts = [warning('B', { messageType: 'Update', references: ['A'], headline: 'Tornado Warning updated' })];
   await h.relay.tick();
-  assert.deepEqual(h.sent.slice(2), [{ text: 'Tornado Warning updated. NWS via mesh relay, unofficial.' }, { card: 'B', replyId: 3 }]);
+  assert.deepEqual(h.sent.slice(2), [{ text: 'Tornado Warning updated for Comanche, OK. NWS via mesh relay, unofficial.' }, { card: 'B', replyId: 3 }]);
   h.state.now = minutes(14); await h.relay.tick();
   assert.deepEqual(h.sent.slice(4), [{ card: 'B', replyId: 3 }]); // only B repeats
 });
@@ -75,7 +75,7 @@ test('nothing more is sent once a warning expires', async () => {
 test('stale radar sends the text but no card, and the card follows once radar is fresh', async () => {
   const h = harness({ alerts: [warning('A')], radarAgeS: 900 });
   await h.relay.tick();
-  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A. NWS via mesh relay, unofficial.' }]);
+  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A for Comanche, OK. NWS via mesh relay, unofficial.' }]);
   h.state.radarAgeS = 120; h.state.now = minutes(1); await h.relay.tick();
   assert.deepEqual(h.sent.slice(1), [{ card: 'A', replyId: 1 }]);
 });
@@ -110,7 +110,7 @@ test('a text that fails to send is retried at the next check, and counts only on
   assert.equal(h.relay.tracked.size, 0);
   h.relay.deps.sender.sendText = send;
   h.state.now = minutes(1); await h.relay.tick();
-  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A. NWS via mesh relay, unofficial.' }, { card: 'A', replyId: 1 }]);
+  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A for Comanche, OK. NWS via mesh relay, unofficial.' }, { card: 'A', replyId: 1 }]);
 });
 
 test('a card that fails to send is retried at the next check', async () => {
@@ -146,4 +146,11 @@ test('restoring drops warnings that expired meanwhile, and old ids are forgotten
   assert.ok(h2.relay.seen.has('A'));
   h2.state.now = minutes(45 + 24 * 60 + 1); await h2.relay.tick();
   assert.ok(!h2.relay.seen.has('A'));
+});
+
+test('the text names the area, and a long area list is cut before the attribution', () => {
+  const t = warningText(warning('A', { headline: 'Tornado Warning issued December 22 at 5:17PM CST until December 22 at 5:45PM CST by NWS Norman OK', areaDesc: 'Caddo, OK; Comanche, OK; Cotton, OK; Grady, OK; Kiowa, OK; Stephens, OK; Tillman, OK; Jefferson, OK' }));
+  assert.match(t, /by NWS Norman OK for Caddo, OK; Comanche, OK/);
+  assert.match(t, /…\. NWS via mesh relay, unofficial\.$/);
+  assert.ok(Buffer.byteLength(t) <= 200);
 });
