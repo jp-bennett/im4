@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { chooseArea, buildCard, colourOf } from '../src/card.mjs';
+import { chooseArea, buildCard, colourOf, ATTEMPTS, LEVELS } from '../src/card.mjs';
 import { decodePacketMedia } from '../src/packet.mjs';
 import { radarStatus, fetchReflectivity } from '../src/radar.mjs';
 import { mx, my } from '../src/mercator.mjs';
@@ -51,14 +51,37 @@ test('the card carries the radar and the warning outline, pinned to its area', a
   assert.equal(Im4.colorOf('rgb4096', doc.palette[outline.style.stroke]) >>> 0, 0xffffaa00); // severe thunderstorm orange
 });
 
+// Pseudo-random reflectivity across all levels: far too busy for 48 x 48 cells in one packet.
+const noise = (edges, cells) => {
+  let seed = 1;
+  return new Float32Array(cells * cells).map(() => { seed = (seed * 1103515245 + 12345) % 2147483648; return 15 + (seed % 50); });
+};
+
 test('a card too big for one packet is made on a coarser canvas', async () => {
-  // Pseudo-random reflectivity across all levels cannot fit 48 x 48 cells in one packet.
-  const noise = (edges, cells) => {
-    let seed = 1;
-    return new Float32Array(cells * cells).map(() => { seed = (seed * 1103515245 + 12345) % 2147483648; return 15 + (seed % 50); });
-  };
-  const card = await buildCard({ Im4, alert, area: chooseArea(alert.polygon), radarFor: noise, sizes: [48, 24, 12] });
+  const card = await buildCard({ Im4, alert, area: chooseArea(alert.polygon), radarFor: noise, attempts: [{ detail: 'full', levels: LEVELS, sizes: [48, 24, 12] }] });
   assert.ok(card.cells < 48);
+  assert.ok(card.media.length <= 233);
+});
+
+test('a radar picture too busy for any canvas keeps only its stronger echoes, in the full scale\'s colours', async () => {
+  let calls = 0;
+  const radarFor = (edges, cells) => { calls++; return noise(edges, cells); };
+  const card = await buildCard({ Im4, alert, area: chooseArea(alert.polygon), radarFor });
+  assert.notEqual(card.detail, 'full');
+  assert.ok(card.media.length <= 233);
+  const kept = ATTEMPTS.find((a) => a.detail === card.detail).levels.map(([, c]) => c);
+  const raster = card.document.figures.find((f) => f.type === 'raster');
+  assert.ok(raster.pixels.every((c) => c === 0 || kept.includes(c)));
+  assert.ok(kept.every((c) => LEVELS.some(([, l]) => l === c)));
+  assert.equal(calls, new Set(ATTEMPTS.flatMap((a) => (a.levels ? a.sizes : []))).size); // one fetch per size at most
+});
+
+test('when no radar fits, the card is the warning outline alone', async () => {
+  const card = await buildCard({ Im4, alert, area: chooseArea(alert.polygon), radarFor: noise,
+    attempts: [{ detail: 'full', levels: LEVELS, sizes: [48] }, ATTEMPTS.at(-1)] });
+  assert.equal(card.detail, 'outline only');
+  assert.equal(card.document.mode, 'vector');
+  assert.deepEqual(card.document.figures.map((f) => f.type), ['path']);
   assert.ok(card.media.length <= 233);
 });
 

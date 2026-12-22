@@ -1,9 +1,11 @@
 // Active alerts from the NWS API (https://www.weather.gov/documentation/services-web-api).
 
+import { fetchWithRetry } from './http.mjs';
+
 const API = 'https://api.weather.gov/alerts/active';
 
 /** Alerts for the given zones (for example OKC031, Comanche County OK). */
-export async function fetchAlerts({ zones, userAgent, fetchImpl = fetch }) {
+export async function fetchAlerts({ zones, userAgent, fetchImpl = fetchWithRetry }) {
   const url = `${API}?zone=${zones.map(encodeURIComponent).join(',')}`;
   const res = await fetchImpl(url, { headers: { 'User-Agent': userAgent, Accept: 'application/geo+json' } });
   if (!res.ok) throw new Error(`NWS alerts: HTTP ${res.status}`);

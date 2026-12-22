@@ -5,6 +5,7 @@
 // colour gives its dBZ back exactly.
 import { head, decode } from './png.mjs';
 import { mx, my, metres } from './mercator.mjs';
+import { fetchWithRetry } from './http.mjs';
 
 const COMPOSITE = 'https://mesonet.agron.iastate.edu/data/gis/images/4326/USCOMP/n0q_0.png';
 const WMS = 'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q.cgi';
@@ -13,7 +14,7 @@ const WMS = 'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q.cgi';
  * The composite's palette and generation time, from the first 4 KB of the
  * composite file: { generated: Date, dbzOf: Map<rgb, dBZ> }.
  */
-export async function radarStatus({ userAgent, fetchImpl = fetch }) {
+export async function radarStatus({ userAgent, fetchImpl = fetchWithRetry }) {
   const res = await fetchImpl(COMPOSITE, { headers: { 'User-Agent': userAgent, Range: 'bytes=0-4095' } });
   if (!res.ok) throw new Error(`radar composite: HTTP ${res.status}`);
   const { palette, text } = head(Buffer.from(await res.arrayBuffer()));
@@ -34,7 +35,7 @@ export async function radarStatus({ userAgent, fetchImpl = fetch }) {
  * such as clutter from a wind farm, does not colour the whole cell.
  * edges: { north, west, south, east } in degrees.
  */
-export async function fetchReflectivity({ edges, cells, status, userAgent, oversample = 4, top = 0.25, fetchImpl = fetch }) {
+export async function fetchReflectivity({ edges, cells, status, userAgent, oversample = 4, top = 0.25, fetchImpl = fetchWithRetry }) {
   const [x0, y0] = metres(mx(edges.west), my(edges.north));
   const [x1, y1] = metres(mx(edges.east), my(edges.south));
   const size = cells * oversample;

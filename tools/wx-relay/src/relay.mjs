@@ -141,7 +141,7 @@ export class Relay {
         const card = await this.deps.makeCard(t.alert, status);
         await sender.sendMedia(card.media, t.textId, card);
         t.lastCard = now;
-        log(`card: ${card.cells}x${card.cells}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B, radar ${Math.round(age)} s old`);
+        log(`card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B, radar ${Math.round(age)} s old`);
       } catch (e) {
         log(`card failed for ${t.alert.id}: ${e.message}`);
       }
