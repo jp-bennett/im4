@@ -25,6 +25,23 @@ jobs:
       - run: node --test js/im4.test.mjs
       - run: node --test
         working-directory: tools/wx-relay
+      - name: C++ decoder tables match the Dart library
+        run: |
+          dart run tool/gen_cpp_tables.dart | diff - cpp/src/palette_tables.inc
+          dart run tool/gen_cpp_txt_tables.dart | diff - cpp/src/txt_tables.inc
+      - name: Build the C++ decoder with sanitizers
+        run: |
+          cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build build/cpp -j
+      - name: C++ decoder decodes as the Dart decoder does
+        run: |
+          dart run tool/cpp_corpus.dart build/cpp_corpus
+          dart run tool/cpp_corpus_text_extra.dart build/cpp_corpus_text_extra
+          dart run tool/cpp_corpus_raster_extra.dart build/cpp_corpus_raster_extra
+          node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus
+          node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus_text_extra text
+          node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus_raster_extra raster
       - uses: actions/upload-artifact@v4
         with:
           name: im4.js

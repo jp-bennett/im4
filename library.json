@@ -1,0 +1,17 @@
+{
+  "name": "im4",
+  "version": "0.1.0",
+  "description": "Decoder for im4, a compact image format sized for one LoRa packet (C++ port of the Dart library in this repository).",
+  "keywords": ["im4", "image", "lora", "meshtastic"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jp-bennett/im4"
+  },
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": "cpp/src",
+    "includeDir": "cpp/include"
+  }
+}

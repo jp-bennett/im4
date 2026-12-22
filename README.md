@@ -300,6 +300,38 @@ Figures carry `type`, a `style`, and `visible: false` when hidden:
 
 Dart code can use the same shape through `Im4Json`.
 
+## C++
+
+`cpp/` is a decoder for C++17 with no dependencies beyond the standard
+library and no exceptions, for firmware such as Meshtastic's device UI. It
+reads a document into the same model as the Dart library; drawing is left to
+the caller.
+
+```cpp
+#include "im4/im4.h"
+
+im4::Document doc;
+im4::Result r = im4::decode(bytes, length, doc);
+if (r.ok()) {
+    for (const im4::Figure &f : doc.figures) { /* f.type, f.style, f.points ... */ }
+    uint32_t argb = im4::colorOfEntry(doc.profile, doc.palette[0]);
+}
+```
+
+- `decode` returns `Status::Invalid` for damaged input and
+  `Status::Unsupported` for a mode, command, palette profile or text this
+  build does not know, as the Dart decoder's exceptions do.
+- `Figure` holds every figure kind; which fields apply depends on `type` (see
+  `cpp/include/im4/im4.h`). Raster `pixels` and `transparent` are profile
+  palette entries; style colours index `Document::palette`.
+- PlatformIO uses it through `library.json` at the repository root; CMake
+  through `cpp/CMakeLists.txt`.
+
+The decoder is a port of the Dart one and is checked against it: CI decodes a
+corpus of documents, raster layers and texts, valid and damaged, with both
+and requires the same result, under AddressSanitizer and UBSan. The palette
+and text tables are generated from the Dart library's own.
+
 ## Development
 
 ```sh
@@ -308,6 +340,9 @@ dart test
 bash tool/build_js.sh
 dart run tool/js_fixtures.dart > build/fixtures.json
 node --test js/im4.test.mjs
+cmake -S cpp -B build/cpp && cmake --build build/cpp
+dart run tool/cpp_corpus.dart build/cpp_corpus
+node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus
 ```
 
 ## Credits
