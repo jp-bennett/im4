@@ -33,7 +33,42 @@ npm test
 | `--max-radar-age` | 600 | Radar older than this many seconds makes no card |
 | `--user-agent` | `wx-relay prototype` | NWS asks for an app name and a contact |
 | `--test-alert-at LAT,LON` | | Add a made-up warning there, labelled TEST in everything sent |
+| `--state FILE` | | Keep what was sent here, so a restart does not send it again |
+| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`); options on the command line win |
 | `--once` | | One check, then exit |
+
+A text that fails to send is tried again at the next check, and a warning
+counts as sent only once its text has gone out; a card that fails is tried
+again too. The Python bridge to the node is restarted if it exits, and killed
+and restarted if a send takes over 90 seconds.
+
+## Raspberry Pi service
+
+For a stationary relay, such as a Raspberry Pi 5 with a node on USB:
+
+1. Raspberry Pi OS (Bookworm, 64-bit) with Node 22 or later (the packaged one
+   is older: use the linux-arm64 build from nodejs.org or NodeSource).
+2. A checkout of this repository that the service user can read, such as
+   `/opt/im4`, with `build/im4.js` built. The setup script builds it if the
+   Dart SDK is installed; otherwise build it on another machine and copy it.
+3. `sudo tools/wx-relay/deploy/setup-pi.sh`. It makes a `wxrelay` user in the
+   `dialout` group, installs the Meshtastic library in `/opt/wx-relay/venv`,
+   writes `/etc/wx-relay.json` from `deploy/wx-relay.json.example` (kept if it
+   exists) and enables the `wx-relay` systemd service without starting it.
+4. Edit `/etc/wx-relay.json`: zones, the node's `port` (`/dev/ttyACM0` or
+   `/dev/ttyUSB0`) or `host`, `channel`, and a contact in `userAgent`.
+5. Try it without the radio, then start it:
+
+   ```sh
+   sudo -u wxrelay node tools/wx-relay/wxrelay.mjs --config /etc/wx-relay.json --dry-run /tmp/wx-test --once
+   sudo systemctl start wx-relay
+   journalctl -u wx-relay -f
+   ```
+
+The service restarts on failure, keeps its state in
+`/var/lib/wx-relay/state.json`, and stops cleanly on `systemctl stop`. To
+update: `git pull`, rebuild `build/im4.js` if the library changed, and
+`sudo systemctl restart wx-relay`.
 
 ## What it sends
 
@@ -71,5 +106,7 @@ fit 233 bytes. The outline is the warning polygon, in NWS colours.
   im4 card; `src/packet.mjs`: `PacketMedia` encoding; `src/relay.mjs`: what
   to send when; `src/senders.mjs` and `send.py`: dry run and Meshtastic
 - `src/im4.mjs`: loads the im4 JavaScript build from `build/im4.js`
+- `deploy/`: Raspberry Pi setup script, systemd unit, example configuration
+- `fakes/`: a stand-in for `send.py` used by the tests
 - `test/`: `node --test`; `make_fixtures.py` writes `fixtures.json` from the
   generated protobuf code and Pillow

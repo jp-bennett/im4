@@ -3,6 +3,8 @@
 // text message plus an im4 radar card pinned to the map (PacketMedia on
 // portnum 80). A prototype: see README.md.
 import { parseArgs } from 'node:util';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fetchAlerts, testAlert } from './src/nws.mjs';
 import { radarStatus, fetchReflectivity } from './src/radar.mjs';
 import { chooseArea, buildCard } from './src/card.mjs';
@@ -10,73 +12,133 @@ import { Relay } from './src/relay.mjs';
 import { DryRunSender, MeshtasticSender } from './src/senders.mjs';
 import { Im4 } from './src/im4.mjs';
 
+const DEFAULT_EVENTS = ['Tornado Warning', 'Severe Thunderstorm Warning', 'Flash Flood Warning'];
+const DEFAULT_USER_AGENT = 'wx-relay prototype';
 
-const { values: o } = parseArgs({
+const { values: cli } = parseArgs({
   options: {
-    zone: { type: 'string', multiple: true, default: [] },
-    events: { type: 'string', default: 'Tornado Warning,Severe Thunderstorm Warning,Flash Flood Warning' },
-    poll: { type: 'string', default: '60' },
-    'radar-every': { type: 'string', default: '600' },
-    'max-radar-age': { type: 'string', default: '600' },
+    config: { type: 'string' },
+    zone: { type: 'string', multiple: true },
+    events: { type: 'string' },
+    poll: { type: 'string' },
+    'radar-every': { type: 'string' },
+    'max-radar-age': { type: 'string' },
     'dry-run': { type: 'string' },
     port: { type: 'string' },
     host: { type: 'string' },
-    channel: { type: 'string', default: '0' },
-    python: { type: 'string', default: 'python3' },
-    'user-agent': { type: 'string', default: 'wx-relay prototype' },
+    channel: { type: 'string' },
+    python: { type: 'string' },
+    'user-agent': { type: 'string' },
+    state: { type: 'string' },
     'test-alert-at': { type: 'string' },
-    once: { type: 'boolean', default: false },
+    once: { type: 'boolean' },
   },
 });
 
-if (!o.zone.length && !o['test-alert-at']) {
-  console.error('usage: wxrelay.mjs --zone OKC031 [--zone ...] (--dry-run DIR | --port DEV | --host HOST) [options]');
+// Settings: the command line, then the --config file, then defaults.
+const file = cli.config ? JSON.parse(readFileSync(cli.config, 'utf8')) : {};
+const list = (v) => (Array.isArray(v) ? v : String(v).split(',')).map((e) => e.trim()).filter(Boolean);
+const o = {
+  zones: cli.zone ?? file.zones ?? [],
+  events: list(cli.events ?? file.events ?? DEFAULT_EVENTS),
+  poll: Number(cli.poll ?? file.poll ?? 60),
+  radarEvery: Number(cli['radar-every'] ?? file.radarEvery ?? 600),
+  maxRadarAge: Number(cli['max-radar-age'] ?? file.maxRadarAge ?? 600),
+  dryRun: cli['dry-run'] ?? file.dryRun,
+  port: cli.port ?? file.port,
+  host: cli.host ?? file.host,
+  channel: Number(cli.channel ?? file.channel ?? 0),
+  python: cli.python ?? file.python ?? 'python3',
+  userAgent: cli['user-agent'] ?? file.userAgent ?? DEFAULT_USER_AGENT,
+  state: cli.state ?? file.state,
+  testAlertAt: cli['test-alert-at'] ?? file.testAlertAt,
+  once: cli.once ?? false,
+};
+
+if (!o.zones.length && !o.testAlertAt) {
+  console.error('usage: wxrelay.mjs --zone OKC031 [--zone ...] (--dry-run DIR | --port DEV | --host HOST) [options], or --config FILE');
   process.exit(2);
 }
-if (!o['dry-run'] && !o.port && !o.host) {
+if (!o.dryRun && !o.port && !o.host) {
   console.error('choose --dry-run DIR, --port DEV or --host HOST');
   process.exit(2);
 }
 
-const userAgent = o['user-agent'];
 const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
-const sender = o['dry-run']
-  ? new DryRunSender(o['dry-run'], Im4)
-  : new MeshtasticSender({ python: o.python, port: o.port, host: o.host, channel: Number(o.channel) });
-
-const testAlerts = [];
-if (o['test-alert-at']) {
-  const [lat, lon] = o['test-alert-at'].split(',').map(Number);
-  testAlerts.push(testAlert(lat, lon, new Date()));
+if (o.userAgent === DEFAULT_USER_AGENT) {
+  log('note: NWS asks for a User-Agent naming the app and a contact; set userAgent');
 }
+const sender = o.dryRun
+  ? new DryRunSender(o.dryRun, Im4)
+  : new MeshtasticSender({ python: o.python, port: o.port, host: o.host, channel: o.channel, log });
+
+const testAlerts = o.testAlertAt ? [testAlert(...o.testAlertAt.split(',').map(Number), new Date())] : [];
 
 const relay = new Relay(
   {
-    fetchAlerts: () => (o.zone.length ? fetchAlerts({ zones: o.zone, userAgent }) : Promise.resolve([])),
-    radarStatus: () => radarStatus({ userAgent }),
+    fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
+    radarStatus: () => radarStatus({ userAgent: o.userAgent }),
     makeCard: (alert, status) =>
       buildCard({
         Im4,
         alert,
         area: chooseArea(alert.polygon),
-        radarFor: (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent }),
+        radarFor: (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }),
       }),
     sender,
     now: () => new Date(),
     log,
   },
   {
-    events: new Set([...o.events.split(',').map((e) => e.trim()), ...(testAlerts.length ? ['Severe Thunderstorm Warning'] : [])]),
-    radarEvery: Number(o['radar-every']),
-    maxRadarAge: Number(o['max-radar-age']),
+    events: new Set([...o.events, ...(testAlerts.length ? ['Severe Thunderstorm Warning'] : [])]),
+    radarEvery: o.radarEvery,
+    maxRadarAge: o.maxRadarAge,
   },
 );
 
-log(`watching ${o.zone.join(', ') || '(no zones)'} for ${o.events}${testAlerts.length ? ' + a TEST warning' : ''}`);
-for (;;) {
-  await relay.tick(testAlerts);
-  if (o.once) break;
-  await new Promise((r) => setTimeout(r, Number(o.poll) * 1000));
+// State survives restarts, so a restart does not announce warnings again.
+if (o.state && existsSync(o.state)) {
+  try {
+    relay.restore(JSON.parse(readFileSync(o.state, 'utf8')));
+    log(`restored ${relay.tracked.size} active warning(s) from ${o.state}`);
+  } catch (e) {
+    log(`state file unreadable, starting fresh: ${e.message}`);
+  }
 }
-if (relay.tracked.size === 0) log('no active warnings');
+function saveState() {
+  if (!o.state) return;
+  try {
+    mkdirSync(dirname(o.state), { recursive: true });
+    writeFileSync(`${o.state}.tmp`, JSON.stringify(relay.snapshot()));
+    renameSync(`${o.state}.tmp`, o.state); // atomic: never a half-written file
+  } catch (e) {
+    log(`state not saved: ${e.message}`);
+  }
+}
+
+let stopping = false;
+let wake = () => {};
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    log(`${signal}: stopping`);
+    stopping = true;
+    wake();
+  });
+}
+
+log(`watching ${o.zones.join(', ') || '(no zones)'} for ${o.events.join(', ')}${testAlerts.length ? ' + a TEST warning' : ''}`);
+while (!stopping) {
+  try {
+    await relay.tick(testAlerts);
+  } catch (e) {
+    log(`check failed: ${e.stack ?? e.message}`);
+  }
+  saveState();
+  if (o.once) break;
+  await new Promise((r) => {
+    const timer = setTimeout(r, o.poll * 1000);
+    wake = () => { clearTimeout(timer); r(); };
+  });
+}
+if (o.once && relay.tracked.size === 0) log('no active warnings');
 sender.close?.();

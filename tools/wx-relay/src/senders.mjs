@@ -29,23 +29,68 @@ export class DryRunSender {
   }
 }
 
-/** Sends through a node, using send.py and the Meshtastic Python library. */
+/**
+ * Sends through a node, using send.py and the Meshtastic Python library. The
+ * bridge is started on the first send and again after it exits (a node
+ * unplugged, a serial error); a call that takes longer than timeoutMs kills
+ * it, so a stuck radio fails the send instead of stalling the relay.
+ */
 export class MeshtasticSender {
-  constructor({ python = 'python3', port, host, channel = 0 }) {
-    const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'send.py');
-    const args = [script, '--channel', String(channel), ...(host ? ['--host', host] : port ? ['--port', port] : [])];
-    this.child = spawn(python, args, { stdio: ['pipe', 'pipe', 'inherit'] });
-    this.replies = createInterface({ input: this.child.stdout })[Symbol.asyncIterator]();
+  constructor({ python = 'python3', port, host, channel = 0, timeoutMs = 90000, script, log = () => {} }) {
+    this.python = python;
+    this.script = script ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'send.py');
+    this.args = ['--channel', String(channel), ...(host ? ['--host', host] : port ? ['--port', port] : [])];
+    this.timeoutMs = timeoutMs;
+    this.log = log;
+    this.child = null;
+    this.pending = null;
   }
-  async #call(request) {
-    this.child.stdin.write(JSON.stringify(request) + '\n');
-    const { value, done } = await this.replies.next();
-    if (done) throw new Error('send.py exited');
-    const reply = JSON.parse(value);
-    if (reply.error) throw new Error(reply.error);
-    return reply.id;
+
+  #start() {
+    const child = spawn(this.python, [this.script, ...this.args], { stdio: ['pipe', 'pipe', 'inherit'] });
+    this.child = child;
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      const p = this.pending;
+      this.pending = null;
+      p?.resolve(line);
+    });
+    child.on('error', (e) => this.#gone(child, `send.py could not start: ${e.message}`));
+    child.on('exit', (code, signal) => this.#gone(child, `send.py exited (${signal ?? code})`));
+    child.stdin.on('error', () => {}); // a write after exit; reported through exit
   }
+
+  #gone(child, message) {
+    if (this.child !== child) return;
+    this.child = null;
+    this.log(message);
+    const p = this.pending;
+    this.pending = null;
+    p?.reject(new Error(message));
+  }
+
+  #call(request) {
+    if (!this.child) this.#start();
+    const child = this.child;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#gone(child, `send.py did not answer in ${this.timeoutMs / 1000} s`);
+        child.kill('SIGKILL');
+      }, this.timeoutMs);
+      this.pending = {
+        resolve: (line) => {
+          clearTimeout(timer);
+          let reply;
+          try { reply = JSON.parse(line); } catch { return reject(new Error(`send.py said: ${line}`)); }
+          if (reply.error) reject(new Error(reply.error));
+          else resolve(reply.id);
+        },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      };
+      child.stdin.write(JSON.stringify(request) + '\n');
+    });
+  }
+
   sendText(text) { return this.#call({ text }); }
   sendMedia(media, replyId) { return this.#call({ media: Buffer.from(media).toString('base64'), portnum: PORTNUM, replyId }); }
-  close() { this.child.stdin.end(); }
+  close() { this.child?.stdin.end(); }
 }

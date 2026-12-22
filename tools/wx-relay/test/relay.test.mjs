@@ -100,3 +100,50 @@ test('test alerts say TEST, and text fits the payload', () => {
   const long = truncateUtf8('é'.repeat(300));
   assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('…') && !long.slice(0, -1).includes('…'));
 });
+
+test('a text that fails to send is retried at the next check, and counts only once sent', async () => {
+  const h = harness({ alerts: [warning('A')] });
+  const send = h.relay.deps.sender.sendText;
+  h.relay.deps.sender.sendText = async () => { throw new Error('radio unplugged'); };
+  await h.relay.tick();
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.relay.tracked.size, 0);
+  h.relay.deps.sender.sendText = send;
+  h.state.now = minutes(1); await h.relay.tick();
+  assert.deepEqual(h.sent, [{ text: 'Tornado Warning issued A. NWS via mesh relay, unofficial.' }, { card: 'A', replyId: 1 }]);
+});
+
+test('a card that fails to send is retried at the next check', async () => {
+  const h = harness({ alerts: [warning('A')] });
+  h.relay.deps.sender.sendMedia = async () => { throw new Error('radio busy'); };
+  await h.relay.tick();
+  assert.equal(h.sent.length, 1);
+  h.relay.deps.sender.sendMedia = async (media, replyId, card) => { h.sent.push({ card: card.alertId, replyId }); };
+  h.state.now = minutes(1); await h.relay.tick();
+  assert.deepEqual(h.sent.slice(1), [{ card: 'A', replyId: 1 }]);
+});
+
+test('a restored relay does not announce a warning again and keeps its card schedule', async () => {
+  const h = harness({ alerts: [warning('A')] });
+  await h.relay.tick();
+  const saved = JSON.parse(JSON.stringify(h.relay.snapshot()));
+  const h2 = harness({ alerts: [warning('A')] });
+  h2.state.now = minutes(4);
+  h2.relay.restore(saved, h2.state.now);
+  await h2.relay.tick();
+  assert.equal(h2.sent.length, 0); // no text again, no card before 10 minutes
+  h2.state.now = minutes(10); await h2.relay.tick();
+  assert.deepEqual(h2.sent, [{ card: 'A', replyId: 1 }]); // a reply to the original text
+});
+
+test('restoring drops warnings that expired meanwhile, and old ids are forgotten after a day', async () => {
+  const h = harness({ alerts: [warning('A')] });
+  await h.relay.tick();
+  const saved = h.relay.snapshot();
+  const h2 = harness({ alerts: [] });
+  h2.relay.restore(saved, minutes(50));
+  assert.equal(h2.relay.tracked.size, 0);
+  assert.ok(h2.relay.seen.has('A'));
+  h2.state.now = minutes(45 + 24 * 60 + 1); await h2.relay.tick();
+  assert.ok(!h2.relay.seen.has('A'));
+});

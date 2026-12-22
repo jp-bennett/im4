@@ -1,0 +1,12 @@
+{
+  "zones": ["OKC031"],
+  "events": ["Tornado Warning", "Severe Thunderstorm Warning", "Flash Flood Warning"],
+  "port": "/dev/ttyACM0",
+  "channel": 1,
+  "python": "/opt/wx-relay/venv/bin/python",
+  "userAgent": "wx-relay (Meshtastic weather relay; contact: you@example.com)",
+  "state": "/var/lib/wx-relay/state.json",
+  "poll": 60,
+  "radarEvery": 600,
+  "maxRadarAge": 600
+}

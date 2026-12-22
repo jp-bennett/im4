@@ -8,6 +8,10 @@
 // - On expiry: nothing more.
 // - Radar older than maxRadarAge seconds, or failing to load: no card.
 //   Texts still go out; a card is never made from stale data.
+// - A send that fails is logged and tried again at the next check: a warning
+//   counts as announced only once its text has gone out.
+// - snapshot() and restore() carry this state across restarts, so a restart
+//   does not announce the same warnings again.
 
 export const TEXT_LIMIT = 200; // bytes of UTF-8, within Data.payload
 
@@ -37,7 +41,25 @@ export class Relay {
     this.deps = deps;
     this.config = config;
     this.tracked = new Map(); // alert id -> { alert, textId, lastCard }
-    this.seen = new Set(); // ids already handled (including cancellations)
+    this.seen = new Map(); // ids already handled (cancellations too) -> expiry, ms
+  }
+
+  /** State to save: plain JSON. */
+  snapshot() {
+    return {
+      seen: [...this.seen],
+      tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, lastCard: t.lastCard?.getTime() ?? null })),
+    };
+  }
+
+  /** Restores a snapshot, dropping warnings that expired meanwhile. */
+  restore(state, now = this.deps.now()) {
+    this.seen = new Map(state?.seen ?? []);
+    this.tracked = new Map();
+    for (const t of state?.tracked ?? []) {
+      if (new Date(t.alert.expires) <= now) continue;
+      this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, lastCard: t.lastCard === null ? null : new Date(t.lastCard) });
+    }
   }
 
   async tick(extraAlerts = []) {
@@ -54,17 +76,32 @@ export class Relay {
 
     for (const alert of alerts) {
       if (this.seen.has(alert.id)) continue;
-      this.seen.add(alert.id);
-      for (const ref of alert.references) this.tracked.delete(ref);
-      if (alert.messageType === 'Cancel') {
-        log(`cancelled: ${alert.event} (${alert.id})`);
-        await sender.sendText(cancelText(alert));
+      const expires = new Date(alert.expires).getTime() || now.getTime();
+      if (alert.messageType !== 'Cancel' && expires <= now.getTime()) {
+        this.seen.set(alert.id, expires);
         continue;
       }
-      if (new Date(alert.expires) <= now) continue;
+      const cancel = alert.messageType === 'Cancel';
+      let textId;
+      try {
+        textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
+      } catch (e) {
+        log(`text not sent, will retry: ${alert.event} (${alert.id}): ${e.message}`);
+        continue;
+      }
+      this.seen.set(alert.id, expires);
+      for (const ref of alert.references) this.tracked.delete(ref);
+      if (cancel) {
+        log(`cancelled: ${alert.event} (${alert.id})`);
+        continue;
+      }
       log(`${alert.messageType === 'Update' ? 'updated' : 'new'}: ${alert.event} until ${alert.expires} (${alert.id})`);
-      const textId = await sender.sendText(warningText(alert));
       this.tracked.set(alert.id, { alert, textId, lastCard: null });
+    }
+
+    // Forget handled ids a day after their alerts expired.
+    for (const [id, expires] of this.seen) {
+      if (expires < now.getTime() - 24 * 3600 * 1000) this.seen.delete(id);
     }
 
     for (const [id, t] of this.tracked) {

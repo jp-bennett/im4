@@ -1,0 +1,22 @@
+# Installed by setup-pi.sh, which fills in @NODE@ and @REPO@.
+[Unit]
+Description=wx-relay: NWS storm warnings with radar over Meshtastic
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=wxrelay
+Group=wxrelay
+SupplementaryGroups=dialout
+ExecStart=@NODE@ @REPO@/tools/wx-relay/wxrelay.mjs --config /etc/wx-relay.json
+Restart=always
+RestartSec=30
+StateDirectory=wx-relay
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
