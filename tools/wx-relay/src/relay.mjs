@@ -105,7 +105,7 @@ export class Relay {
       const cancel = alert.messageType === 'Cancel';
       let textId;
       try {
-        textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
+        if (this.config.texts !== false) textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
       } catch (e) {
         log(`text not sent, will retry: ${alert.event} (${alert.id}): ${e.message}`);
         continue;

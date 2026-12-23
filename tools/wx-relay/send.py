@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import sys
+import time
 
 import meshtastic.serial_interface
 import meshtastic.tcp_interface
@@ -24,11 +25,15 @@ def main():
         node = meshtastic.tcp_interface.TCPInterface(hostname=args.host, noNodes=True)
     else:
         node = meshtastic.serial_interface.SerialInterface(devPath=args.port, noNodes=True)
+    last_text = 0.0
     try:
         for line in sys.stdin:
             request = json.loads(line)
             try:
                 if "text" in request:
+                    # The node refuses a second text from the same client within 2 s (RATE_LIMIT_EXCEEDED)
+                    time.sleep(max(0.0, last_text + 2.5 - time.monotonic()))
+                    last_text = time.monotonic()
                     packet = node.sendText(request["text"], channelIndex=args.channel)
                 else:
                     packet = node.sendData(

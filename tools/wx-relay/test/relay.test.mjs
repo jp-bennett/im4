@@ -196,3 +196,10 @@ test('the text names the area, and a long area list is cut before the attributio
   assert.match(t, /…\. NWS via mesh relay, unofficial\.$/);
   assert.ok(Buffer.byteLength(t) <= 200);
 });
+
+test('with texts off, a warning sends its outline with no reply_id, and its radar card', async () => {
+  const h = harness({ alerts: [warning('A')] });
+  h.relay.config.texts = false;
+  await h.relay.tick();
+  assert.deepEqual(h.sent, [{ outline: 'A', replyId: undefined }, { radar: 'A' }]);
+});
