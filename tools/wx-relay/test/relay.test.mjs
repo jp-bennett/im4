@@ -14,14 +14,18 @@ function harness({ alerts = [], radarAgeS = 60 } = {}) {
   const sent = [];
   const state = { now: T0, alerts, radarAgeS };
   const record = async (media, replyId, card) => {
-    sent.push(card.kind === 'outline' ? { outline: card.alertId, replyId } : { radar: card.alertIds });
+    if (card.kind === 'outline') sent.push({ outline: card.alertId, replyId });
+    else sent.push({ radar: card.alertIds, ...(card.outlines ? { outlines: true } : {}), ...(card.noRadar ? { noRadar: true } : {}) });
     return sent.length;
   };
   const relay = new Relay({
     fetchAlerts: async () => state.alerts,
     radarStatus: async () => ({ generated: new Date(state.now.getTime() - state.radarAgeS * 1000) }),
     makeOutline: async (alert) => ({ kind: 'outline', media: Uint8Array.of(1), bytes: Uint8Array.of(1), cells: 128, alertId: alert.id }),
-    makeRadar: async (alerts) => ({ kind: 'radar', media: Uint8Array.of(2), bytes: Uint8Array.of(2), cells: 48, alertIds: alerts.map((a) => a.id).join(' ') }),
+    makeRadar: async (alerts, status, { outlines = false, area } = {}) => ({
+      kind: 'radar', media: Uint8Array.of(2), bytes: Uint8Array.of(2), cells: 48, area: area ?? 'area',
+      alertIds: alerts.map((a) => a.id).join(' '), outlines, noRadar: !status,
+    }),
     sender: {
       sendText: async (text) => { sent.push({ text }); return sent.length; },
       sendMedia: record,
@@ -64,17 +68,23 @@ test('a new warning gets its outline and a radar card covering it at once, not a
   assert.deepEqual(h.sent.slice(3), [text('B'), { outline: 'B', replyId: 4 }, { radar: 'A B' }]);
 });
 
-test('an update replaces the warning it references, with a new outline and radar', async () => {
+test('an update sends no text: its outline replies to the original text, replacing the old outline', async () => {
   const h = harness({ alerts: [warning('A')] });
   await h.relay.tick();
   h.state.now = minutes(3);
   h.state.alerts = [warning('B', { messageType: 'Update', references: ['A'], headline: 'Tornado Warning updated' })];
   await h.relay.tick();
-  assert.deepEqual(h.sent.slice(3), [
-    { text: 'Tornado Warning updated for Comanche, OK. NWS via mesh relay, unofficial.' }, { outline: 'B', replyId: 4 }, { radar: 'B' },
-  ]);
+  assert.deepEqual(h.sent.slice(3), [{ outline: 'B', replyId: 1 }, { radar: 'B' }]);
   h.state.now = minutes(13); await h.relay.tick();
-  assert.deepEqual(h.sent.slice(6), [{ radar: 'B' }]);
+  assert.deepEqual(h.sent.slice(5), [{ radar: 'B' }]);
+});
+
+test('an update to a warning the relay never announced sends its text', async () => {
+  const h = harness({ alerts: [warning('B', { messageType: 'Update', references: ['A'], headline: 'Tornado Warning updated' })] });
+  await h.relay.tick();
+  assert.deepEqual(h.sent, [
+    { text: 'Tornado Warning updated for Comanche, OK. NWS via mesh relay, unofficial.' }, { outline: 'B', replyId: 1 }, { radar: 'B' },
+  ]);
 });
 
 test('a cancellation sends a short text and the radar card shrinks to the warnings left, or stops', async () => {
@@ -88,14 +98,17 @@ test('a cancellation sends a short text and the radar card shrinks to the warnin
   h.state.alerts = [warning('D', { messageType: 'Cancel', references: ['B'] })];
   await h.relay.tick();
   h.state.now = minutes(30); await h.relay.tick();
-  assert.deepEqual(h.sent.slice(7), [{ text: 'CANCELLED: Tornado Warning for Comanche, OK. NWS via mesh relay, unofficial.' }]);
+  // The last warning gone: one empty card clears the map, then nothing.
+  assert.deepEqual(h.sent.slice(7), [{ text: 'CANCELLED: Tornado Warning for Comanche, OK. NWS via mesh relay, unofficial.' }, { radar: '', noRadar: true }]);
 });
 
 test('nothing more is sent once a warning expires', async () => {
   const h = harness({ alerts: [warning('A')] });
   await h.relay.tick();
   h.state.now = minutes(46); await h.relay.tick();
-  assert.equal(h.sent.length, 3);
+  assert.deepEqual(h.sent.slice(3), [{ radar: '', noRadar: true }]); // clears the map
+  h.state.now = minutes(60); await h.relay.tick();
+  assert.equal(h.sent.length, 4);
   assert.equal(h.relay.tracked.size, 0);
 });
 
@@ -197,9 +210,28 @@ test('the text names the area, and a long area list is cut before the attributio
   assert.ok(Buffer.byteLength(t) <= 200);
 });
 
-test('with texts off, a warning sends its outline with no reply_id, and its radar card', async () => {
+test('with texts off, only radar cards go out, carrying the outlines', async () => {
   const h = harness({ alerts: [warning('A')] });
   h.relay.config.texts = false;
   await h.relay.tick();
-  assert.deepEqual(h.sent, [{ outline: 'A', replyId: undefined }, { radar: 'A' }]);
+  assert.deepEqual(h.sent, [{ radar: 'A', outlines: true }]);
+  h.state.now = minutes(2);
+  h.state.alerts = [warning('B', { messageType: 'Update', references: ['A'] }), warning('C')];
+  await h.relay.tick();
+  assert.deepEqual(h.sent.slice(1), [{ radar: 'B C', outlines: true }]);
+  h.state.now = minutes(5);
+  h.state.alerts = [warning('D', { messageType: 'Cancel', references: ['B'] }), warning('C')];
+  await h.relay.tick();
+  assert.deepEqual(h.sent.slice(2), [{ radar: 'C', outlines: true }]);
+});
+
+test('with texts off and stale radar, a changed set of warnings still gets an outlines-only card, once', async () => {
+  const h = harness({ alerts: [warning('A')], radarAgeS: 900 });
+  h.relay.config.texts = false;
+  await h.relay.tick();
+  assert.deepEqual(h.sent, [{ radar: 'A', outlines: true, noRadar: true }]);
+  h.state.now = minutes(1); await h.relay.tick();
+  assert.equal(h.sent.length, 1); // radar still stale: nothing new to show
+  h.state.radarAgeS = 60; h.state.now = minutes(2); await h.relay.tick();
+  assert.deepEqual(h.sent.slice(1), [{ radar: 'A', outlines: true }]); // fresh radar follows at once
 });

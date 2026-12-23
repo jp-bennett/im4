@@ -83,13 +83,14 @@ const relay = new Relay(
     fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
     radarStatus: () => radarStatus({ userAgent: o.userAgent }),
     makeOutline: (alert) => buildOutlineCard({ Im4, alert, area: chooseArea(alert.polygon), aead: o.aead }),
-    makeRadar: (alerts, status) =>
+    makeRadar: (alerts, status, { outlines = false, area } = {}) =>
       buildRadarCard({
         Im4,
         aead: o.aead,
         // A smaller margin than an outline's: the area already spans every warning.
-        area: chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
-        radarFor: (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }),
+        area: area ?? chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
+        outlines: outlines ? alerts : [],
+        radarFor: status ? (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }) : null,
       }),
     sender,
     now: () => new Date(),

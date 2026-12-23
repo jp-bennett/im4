@@ -186,3 +186,24 @@ test('with 4 x 4 samples a cell keeps its 4th strongest, so lone speckles drop o
   const dbz = await fetchReflectivity({ edges: { north: 35, west: -99, south: 34, east: -98 }, cells, status, userAgent: 'test', oversample: over, fetchImpl: fake });
   assert.deepEqual([...dbz].map((v) => (Number.isNaN(v) ? null : v)), [null, 50, null, null]);
 });
+
+test('a radar card can carry the outlines over the radar, each in its NWS colour', async () => {
+  const tornado = { ...alert, event: 'Tornado Warning', polygon: alert.polygon.map(([lat, lon]) => [lat + 0.05, lon + 0.05]) };
+  const area = chooseArea([...alert.polygon, ...tornado.polygon], { margin: 0.15 });
+  const card = await buildRadarCard({ Im4, area, outlines: [alert, tornado], radarFor: (edges, cells) => new Float32Array(cells * cells).fill(35) });
+  assert.ok(card.media.length <= payloadLimit());
+  const doc = Im4.decode(decodePacketMedia(card.media).im4);
+  assert.deepEqual(doc.figures.map((f) => f.type), ['raster', 'path', 'path']); // outlines drawn last, on top
+  const colours = doc.figures.slice(1).map((f) => Im4.colorOf('rgb4096', doc.palette[f.style.stroke]) >>> 0);
+  assert.deepEqual(colours, [0xffffaa00, 0xffff0000]);
+});
+
+test('without radar, a radar card carries the outlines alone, or nothing, to clear the map', async () => {
+  const area = chooseArea(alert.polygon);
+  const outlinesOnly = await buildRadarCard({ Im4, area, outlines: [alert], radarFor: null });
+  assert.deepEqual(Im4.decode(decodePacketMedia(outlinesOnly.media).im4).figures.map((f) => f.type), ['path']);
+  const clear = await buildRadarCard({ Im4, area, radarFor: null });
+  const m = decodePacketMedia(clear.media);
+  assert.deepEqual(Im4.decode(m.im4).figures, []);
+  assert.ok(m.area); // pinned, so a client knows it is a map card
+});

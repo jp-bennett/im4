@@ -8,11 +8,19 @@
 // - On expiry: nothing more.
 // - Each warning with a polygon: its text, then an outline card (the
 //   polygon alone) as a reply to the text, once.
+// - An update to a warning already announced sends no text: its outline
+//   card replies to the original text, so it replaces the old outline. NWS
+//   updates warnings often during a storm; a text for each would flood
+//   every phone on the channel.
 // - One radar card for all active warnings with polygons, standing alone:
 //   every radarEvery seconds, and at once when the set of warnings changes.
 //   Each replaces the last, so radar is never drawn twice over one place.
+//   When the last warning ends, an empty card clears the map.
 // - Radar older than maxRadarAge seconds, or failing to load: no radar card.
 //   Texts and outlines still go out; a card is never made from stale data.
+// - texts: false sends no texts and no outline cards; the radar card carries
+//   the outlines instead, so each card is the whole picture. Without fresh
+//   radar it carries the outlines alone.
 // - A send that fails is logged and tried again at the next check: a warning
 //   counts as announced only once its text has gone out.
 // - snapshot() and restore() carry this state across restarts, so a restart
@@ -57,7 +65,7 @@ export class Relay {
     this.config = config;
     this.tracked = new Map(); // alert id -> { alert, textId, outlineSent }
     this.seen = new Map(); // ids already handled (cancellations too) -> expiry, ms
-    this.radar = { last: null, key: null }; // last radar card: Date, warning ids it covered
+    this.radar = { last: null, key: null, area: null }; // last radar card: Date (null: no radar in it), warning ids, area
   }
 
   /** State to save: plain JSON. */
@@ -65,7 +73,7 @@ export class Relay {
     return {
       seen: [...this.seen],
       tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, outlineSent: t.outlineSent })),
-      radar: { last: this.radar.last?.getTime() ?? null, key: this.radar.key },
+      radar: { last: this.radar.last?.getTime() ?? null, key: this.radar.key, area: this.radar.area },
     };
   }
 
@@ -80,7 +88,7 @@ export class Relay {
       this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, outlineSent });
     }
     const last = state?.radar?.last ?? null;
-    this.radar = { last: last === null ? null : new Date(last), key: state?.radar?.key ?? null };
+    this.radar = { last: last === null ? null : new Date(last), key: state?.radar?.key ?? null, area: state?.radar?.area ?? null };
   }
 
   async tick(extraAlerts = []) {
@@ -103,9 +111,12 @@ export class Relay {
         continue;
       }
       const cancel = alert.messageType === 'Cancel';
+      // The warning this one updates, if it was announced.
+      const updated = alert.messageType === 'Update' ? alert.references.map((r) => this.tracked.get(r)).find(Boolean) : undefined;
       let textId;
       try {
-        if (this.config.texts !== false) textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
+        if (updated) textId = updated.textId;
+        else if (this.config.texts !== false) textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
       } catch (e) {
         log(`text not sent, will retry: ${alert.event} (${alert.id}): ${e.message}`);
         continue;
@@ -116,7 +127,7 @@ export class Relay {
         log(`cancelled: ${alert.event} (${alert.id})`);
         continue;
       }
-      log(`${alert.messageType === 'Update' ? 'updated' : 'new'}: ${alert.event} until ${alert.expires} (${alert.id})`);
+      log(`${updated ? 'updated, no text' : alert.messageType === 'Update' ? 'updated' : 'new'}: ${alert.event} until ${alert.expires} (${alert.id})`);
       this.tracked.set(alert.id, { alert, textId, outlineSent: false });
     }
 
@@ -133,9 +144,10 @@ export class Relay {
     }
 
     // Outlines: once each, as a reply to the warning's text.
+    const cardsOnly = this.config.texts === false;
     const mapped = [...this.tracked.values()].filter((t) => t.alert.polygon);
     for (const t of mapped) {
-      if (t.outlineSent) continue;
+      if (t.outlineSent || cardsOnly) continue;
       try {
         const card = await this.deps.makeOutline(t.alert);
         await sender.sendMedia(card.media, t.textId, card);
@@ -148,30 +160,42 @@ export class Relay {
 
     // Radar: one card for every warning on the map.
     if (!mapped.length) {
-      this.radar = { last: null, key: null };
+      if (this.radar.key !== null && this.radar.area) {
+        try {
+          const card = await this.deps.makeRadar([], null, { area: this.radar.area });
+          await sender.sendMedia(card.media, undefined, card);
+          log('radar: cleared, no warning left');
+        } catch (e) {
+          log(`radar clear failed, will retry: ${e.message}`);
+          return;
+        }
+      }
+      this.radar = { last: null, key: null, area: null };
       return;
     }
     const key = mapped.map((t) => t.alert.id).sort().join(' ');
-    const due = this.radar.last === null || key !== this.radar.key ||
-      (now - this.radar.last) / 1000 >= this.config.radarEvery;
+    const changed = key !== this.radar.key;
+    const due = changed || this.radar.last === null || (now - this.radar.last) / 1000 >= this.config.radarEvery;
     if (!due) return;
-    let status;
+    let status = null;
     try {
       status = await this.deps.radarStatus();
+      const age = (now - status.generated) / 1000;
+      if (age > this.config.maxRadarAge) {
+        log(`radar is ${Math.round(age)} s old, no radar`);
+        status = null;
+      }
     } catch (e) {
-      log(`radar unavailable, no radar card: ${e.message}`);
-      return;
+      log(`radar unavailable, no radar: ${e.message}`);
     }
-    const age = (now - status.generated) / 1000;
-    if (age > this.config.maxRadarAge) {
-      log(`radar is ${Math.round(age)} s old, no radar card`);
-      return;
-    }
+    // Without radar, cards-only mode still owes clients the new outlines.
+    if (!status && !(cardsOnly && changed)) return;
     try {
-      const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status);
+      const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status, { outlines: cardsOnly });
       await sender.sendMedia(card.media, undefined, card);
-      this.radar = { last: now, key };
-      log(`radar: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''} over ${mapped.length} warning(s), im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B, radar ${Math.round(age)} s old`);
+      this.radar = { last: status ? now : null, key, area: card.area };
+      const what = [status ? 'radar' : 'no radar', cardsOnly ? `${mapped.length} outline(s)` : `over ${mapped.length} warning(s)`].join(', ');
+      log(`radar card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, ${what}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B${status ? `, radar ${Math.round((now - status.generated) / 1000)} s old` : ''}`);
     } catch (e) {
       log(`radar card failed, will retry: ${e.message}`);
     }

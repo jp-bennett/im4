@@ -77,23 +77,57 @@ export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, aead
   throw new Error('outline card does not fit in one packet at any size');
 }
 
+// The warning polygons as closed paths on a cells x cells grid over area,
+// in NWS colours: { palette, paths }.
+function outlinePaths(Im4, alerts, area, cells) {
+  const palette = [], paths = [];
+  for (const alert of alerts) {
+    const colour = OUTLINE[alert.event] ?? 0xf0f;
+    if (!palette.includes(colour)) palette.push(colour);
+    const points = [];
+    for (const [lat, lon] of alert.polygon) {
+      const c = Im4.mapAreaCell(area, cells, cells, lat, lon);
+      const p = [Math.floor(c.x), Math.floor(c.y)];
+      const last = points[points.length - 1];
+      if (!last || last[0] !== p[0] || last[1] !== p[1]) points.push(p);
+    }
+    if (points.length > 1 && points[0][0] === points.at(-1)[0] && points[0][1] === points.at(-1)[1]) points.pop();
+    if (points.length >= 3) {
+      paths.push({ type: 'path', points, closed: true, style: { stroke: palette.indexOf(colour), strokeWidth: 1 } });
+    }
+  }
+  return { palette, paths };
+}
+
 /**
  * The radar card for an area: { kind: 'radar', bytes, media, area, edges,
  * cells, document, detail }. Goes through attempts (ATTEMPTS by default),
  * each a radar scale and canvas sizes, until the packet fits; radar is
  * fetched once per canvas size. A picture with no echo is still sent, so it
  * replaces the last one.
+ *
+ * With outlines (alerts), their polygons are drawn over the radar: the card
+ * is then the whole picture, for when no texts or outline cards are sent.
+ * With radarFor null, the card has the outlines alone, or nothing at all: a
+ * card that clears the last one.
  */
-export async function buildRadarCard({ Im4, area, radarFor, attempts = ATTEMPTS, aead = true }) {
+export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attempts = ATTEMPTS, aead = true }) {
   const limit = payloadLimit({ reply: false, aead });
+  if (!radarFor) attempts = [{ detail: 'no radar', levels: null, sizes: [48, 40, 32, 24] }];
   const radar = new Map(); // cells -> dBZ
   for (const { detail, levels, sizes } of attempts) {
     for (const cells of sizes) {
-      if (!radar.has(cells)) radar.set(cells, await radarFor(Im4.mapAreaEdges(area, cells, cells), cells));
-      const pixels = Array.from(radar.get(cells), (dbz) => colourOf(dbz, levels));
+      const { palette, paths } = outlinePaths(Im4, outlines, area, cells);
+      const figures = [];
+      if (levels) {
+        if (!radar.has(cells)) radar.set(cells, await radarFor(Im4.mapAreaEdges(area, cells, cells), cells));
+        const pixels = Array.from(radar.get(cells), (dbz) => colourOf(dbz, levels));
+        figures.push({ type: 'raster', x: 0, y: 0, width: cells, height: cells, pixels, transparent: NO_ECHO });
+      }
+      figures.push(...paths);
       const card = cardOf({
-        Im4, area, cells, limit, palette: [0x000], // im4 needs one; no figure uses it
-        figures: [{ type: 'raster', x: 0, y: 0, width: cells, height: cells, pixels, transparent: NO_ECHO }],
+        Im4, area, cells, limit, figures,
+        palette: palette.length ? palette : [0x000], // im4 needs one; then no figure uses it
       });
       if (card) return { kind: 'radar', ...card, detail };
     }
