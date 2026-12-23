@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { chooseArea, buildOutlineCard, buildRadarCard, colourOf, ATTEMPTS, LEVELS, OUTLINE_SIZES } from '../src/card.mjs';
+import { chooseArea, buildOutlineCard, buildClearedOutlineCard, buildRadarCard, colourOf, ATTEMPTS, LEVELS, OUTLINE_SIZES } from '../src/card.mjs';
 import { decodePacketMedia, payloadLimit } from '../src/packet.mjs';
 import { radarStatus, fetchReflectivity } from '../src/radar.mjs';
 import { mx, my } from '../src/mercator.mjs';
@@ -28,6 +28,17 @@ test('a small polygon still gets at least the minimum width', () => {
 
 test('dBZ map to radar colours at the thresholds', () => {
   assert.deepEqual([NaN, 19.5, 20, 30, 40, 45, 50, 60, 75].map(colourOf), [0, 0, 0x0d0, 0x080, 0xfe0, 0xf80, 0xd00, 0xd0d, 0xd0d]);
+});
+
+test('the cleared outline card is empty, over the outline\'s area, and fits as a reply', () => {
+  const area = chooseArea(alert.polygon);
+  const card = buildClearedOutlineCard({ Im4, alert, area });
+  assert.equal(card.kind, 'outline');
+  assert.equal(card.cleared, true);
+  assert.ok(card.media.length <= payloadLimit({ reply: true }));
+  const m = decodePacketMedia(card.media);
+  assert.deepEqual(m.area, { northI: Math.round(area.north * 1e7), westI: Math.round(area.west * 1e7), eastI: Math.round(area.east * 1e7) });
+  assert.deepEqual(Im4.decode(m.im4).figures, []);
 });
 
 test('the outline card is the warning polygon alone, on a fine grid, pinned to its area', () => {

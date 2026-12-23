@@ -77,6 +77,18 @@ export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, aead
   throw new Error('outline card does not fit in one packet at any size');
 }
 
+/**
+ * An outline card with nothing in it, over the same area as the warning's
+ * outline: sent as a reply to the warning's text when it expires or is
+ * cancelled, so it replaces the outline and the client's map clears.
+ */
+export function buildClearedOutlineCard({ Im4, alert, area, aead = true }) {
+  const limit = payloadLimit({ reply: true, aead });
+  const card = cardOf({ Im4, area, cells: 16, limit, palette: [0x000], figures: [] }); // im4 needs one colour; no figure uses it
+  if (!card) throw new Error('cleared outline card does not fit in one packet');
+  return { kind: 'outline', cleared: true, ...card };
+}
+
 // The warning polygons as closed paths on a cells x cells grid over area,
 // in NWS colours: { palette, paths }.
 function outlinePaths(Im4, alerts, area, cells) {
