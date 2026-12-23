@@ -52,6 +52,7 @@ const o = {
   userAgent: cli['user-agent'] ?? file.userAgent ?? DEFAULT_USER_AGENT,
   state: cli.state ?? file.state,
   testAlertAt: cli['test-alert-at'] ?? file.testAlertAt,
+  texts: file.texts ?? true, // false: cards only, no text messages
   once: cli.once ?? false,
 };
 
@@ -94,6 +95,7 @@ const relay = new Relay(
     events: new Set([...o.events, ...(testAlerts.length ? ['Severe Thunderstorm Warning'] : [])]),
     radarEvery: o.radarEvery,
     maxRadarAge: o.maxRadarAge,
+    texts: o.texts,
   },
 );
 

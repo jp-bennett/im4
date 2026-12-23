@@ -34,7 +34,7 @@ npm test
 | `--user-agent` | `wx-relay prototype` | NWS asks for an app name and a contact |
 | `--test-alert-at LAT,LON` | | Add a made-up warning there, labelled TEST in everything sent |
 | `--state FILE` | | Keep what was sent here, so a restart does not send it again |
-| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`); options on the command line win |
+| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`); options on the command line win |
 | `--once` | | One check, then exit |
 
 A text that fails to send is tried again at the next check, and a warning
@@ -84,6 +84,8 @@ update: `git pull`, rebuild `build/im4.js` if the library changed, and
 - Expiry: nothing more for that warning. When no warning is left, radar
   cards stop.
 - Radar stale or unavailable: texts and outlines still go out, no radar card.
+- `"texts": false` in the config file: no texts. Outline cards go out with no
+  `reply_id`, radar cards as usual.
 
 Both cards are `PacketMedia` with `im4_area` set, so clients draw them over
 their own map. Clients should keep one radar card per sending node, the
