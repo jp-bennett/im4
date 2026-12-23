@@ -143,7 +143,7 @@ sent, to replace the last one.
 - `deploy/`: Raspberry Pi setup script, systemd unit, example configuration
 - `fakes/`: a stand-in for `send.py` used by the tests
 - `samples/2026-12-22-lawton/`: what the relay sent during a real storm
-  (Severe Thunderstorm Warnings, NWS Norman, 00:39–01:00Z), recorded with
+  (Severe Thunderstorm Warnings, NWS Norman, 00:39–01:15Z), recorded with
   `--dry-run`, as test input for clients: texts, outline and radar cards
   (`PacketMedia` bytes), and `log.jsonl` with each card's kind, area and
   `reply_id`. `cards-only/` has a radar card carrying an outline, and a
