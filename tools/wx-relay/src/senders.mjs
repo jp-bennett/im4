@@ -23,8 +23,8 @@ export class DryRunSender {
   async sendMedia(media, replyId, card) {
     const file = this.#name('media.bin'); writeFileSync(file, media);
     const preview = file.replace(/media\.bin$/, 'preview.png');
-    writeFileSync(preview, this.Im4.renderPng(card.bytes, { scale: 8 }));
-    this.#log({ kind: 'media', id: this.n, portnum: PORTNUM, replyId, file, preview, bytes: media.length, area: card.area, edges: card.edges });
+    writeFileSync(preview, this.Im4.renderPng(card.bytes, { scale: Math.max(1, Math.round(384 / card.cells)) }));
+    this.#log({ kind: 'media', card: card.kind, id: this.n, portnum: PORTNUM, replyId, file, preview, bytes: media.length, area: card.area, edges: card.edges });
     return this.n;
   }
 }

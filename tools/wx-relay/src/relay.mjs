@@ -6,8 +6,13 @@
 //   alerts it replaces stop.
 // - A cancellation: a short text, then nothing more for that warning.
 // - On expiry: nothing more.
-// - Radar older than maxRadarAge seconds, or failing to load: no card.
-//   Texts still go out; a card is never made from stale data.
+// - Each warning with a polygon: its text, then an outline card (the
+//   polygon alone) as a reply to the text, once.
+// - One radar card for all active warnings with polygons, standing alone:
+//   every radarEvery seconds, and at once when the set of warnings changes.
+//   Each replaces the last, so radar is never drawn twice over one place.
+// - Radar older than maxRadarAge seconds, or failing to load: no radar card.
+//   Texts and outlines still go out; a card is never made from stale data.
 // - A send that fails is logged and tried again at the next check: a warning
 //   counts as announced only once its text has gone out.
 // - snapshot() and restore() carry this state across restarts, so a restart
@@ -43,21 +48,24 @@ export function cancelText(alert) {
 
 export class Relay {
   /**
-   * deps: { fetchAlerts(), radarStatus(), makeCard(alert), sender, now(), log }
+   * deps: { fetchAlerts(), radarStatus(), makeOutline(alert),
+   *   makeRadar(alerts, status), sender, now(), log }
    * config: { events: Set<string>, radarEvery, maxRadarAge } (seconds)
    */
   constructor(deps, config) {
     this.deps = deps;
     this.config = config;
-    this.tracked = new Map(); // alert id -> { alert, textId, lastCard }
+    this.tracked = new Map(); // alert id -> { alert, textId, outlineSent }
     this.seen = new Map(); // ids already handled (cancellations too) -> expiry, ms
+    this.radar = { last: null, key: null }; // last radar card: Date, warning ids it covered
   }
 
   /** State to save: plain JSON. */
   snapshot() {
     return {
       seen: [...this.seen],
-      tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, lastCard: t.lastCard?.getTime() ?? null })),
+      tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, outlineSent: t.outlineSent })),
+      radar: { last: this.radar.last?.getTime() ?? null, key: this.radar.key },
     };
   }
 
@@ -67,8 +75,12 @@ export class Relay {
     this.tracked = new Map();
     for (const t of state?.tracked ?? []) {
       if (new Date(t.alert.expires) <= now) continue;
-      this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, lastCard: t.lastCard === null ? null : new Date(t.lastCard) });
+      // Older state files have lastCard instead: a card then carried the outline.
+      const outlineSent = t.outlineSent ?? (t.lastCard !== null && t.lastCard !== undefined);
+      this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, outlineSent });
     }
+    const last = state?.radar?.last ?? null;
+    this.radar = { last: last === null ? null : new Date(last), key: state?.radar?.key ?? null };
   }
 
   async tick(extraAlerts = []) {
@@ -105,7 +117,7 @@ export class Relay {
         continue;
       }
       log(`${alert.messageType === 'Update' ? 'updated' : 'new'}: ${alert.event} until ${alert.expires} (${alert.id})`);
-      this.tracked.set(alert.id, { alert, textId, lastCard: null });
+      this.tracked.set(alert.id, { alert, textId, outlineSent: false });
     }
 
     // Forget handled ids a day after their alerts expired.
@@ -120,31 +132,48 @@ export class Relay {
       }
     }
 
-    const due = [...this.tracked.values()].filter(
-      (t) => t.alert.polygon && (t.lastCard === null || (now - t.lastCard) / 1000 >= this.config.radarEvery),
-    );
-    if (!due.length) return;
+    // Outlines: once each, as a reply to the warning's text.
+    const mapped = [...this.tracked.values()].filter((t) => t.alert.polygon);
+    for (const t of mapped) {
+      if (t.outlineSent) continue;
+      try {
+        const card = await this.deps.makeOutline(t.alert);
+        await sender.sendMedia(card.media, t.textId, card);
+        t.outlineSent = true;
+        log(`outline: ${card.cells}x${card.cells}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B (${t.alert.id})`);
+      } catch (e) {
+        log(`outline failed for ${t.alert.id}, will retry: ${e.message}`);
+      }
+    }
+
+    // Radar: one card for every warning on the map.
+    if (!mapped.length) {
+      this.radar = { last: null, key: null };
+      return;
+    }
+    const key = mapped.map((t) => t.alert.id).sort().join(' ');
+    const due = this.radar.last === null || key !== this.radar.key ||
+      (now - this.radar.last) / 1000 >= this.config.radarEvery;
+    if (!due) return;
     let status;
     try {
       status = await this.deps.radarStatus();
     } catch (e) {
-      log(`radar unavailable, no cards: ${e.message}`);
+      log(`radar unavailable, no radar card: ${e.message}`);
       return;
     }
     const age = (now - status.generated) / 1000;
     if (age > this.config.maxRadarAge) {
-      log(`radar is ${Math.round(age)} s old, no cards`);
+      log(`radar is ${Math.round(age)} s old, no radar card`);
       return;
     }
-    for (const t of due) {
-      try {
-        const card = await this.deps.makeCard(t.alert, status);
-        await sender.sendMedia(card.media, t.textId, card);
-        t.lastCard = now;
-        log(`card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B, radar ${Math.round(age)} s old`);
-      } catch (e) {
-        log(`card failed for ${t.alert.id}: ${e.message}`);
-      }
+    try {
+      const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status);
+      await sender.sendMedia(card.media, undefined, card);
+      this.radar = { last: now, key };
+      log(`radar: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''} over ${mapped.length} warning(s), im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B, radar ${Math.round(age)} s old`);
+    } catch (e) {
+      log(`radar card failed, will retry: ${e.message}`);
     }
   }
 }

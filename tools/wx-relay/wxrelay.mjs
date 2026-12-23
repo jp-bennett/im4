@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { dirname } from 'node:path';
 import { fetchAlerts, testAlert } from './src/nws.mjs';
 import { radarStatus, fetchReflectivity } from './src/radar.mjs';
-import { chooseArea, buildCard } from './src/card.mjs';
+import { chooseArea, buildOutlineCard, buildRadarCard } from './src/card.mjs';
 import { Relay } from './src/relay.mjs';
 import { DryRunSender, MeshtasticSender } from './src/senders.mjs';
 import { Im4 } from './src/im4.mjs';
@@ -78,11 +78,12 @@ const relay = new Relay(
   {
     fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
     radarStatus: () => radarStatus({ userAgent: o.userAgent }),
-    makeCard: (alert, status) =>
-      buildCard({
+    makeOutline: (alert) => buildOutlineCard({ Im4, alert, area: chooseArea(alert.polygon) }),
+    makeRadar: (alerts, status) =>
+      buildRadarCard({
         Im4,
-        alert,
-        area: chooseArea(alert.polygon),
+        // A smaller margin than an outline's: the area already spans every warning.
+        area: chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
         radarFor: (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }),
       }),
     sender,

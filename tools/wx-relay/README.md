@@ -72,31 +72,48 @@ update: `git pull`, rebuild `build/im4.js` if the library changed, and
 
 ## What it sends
 
-- New warning: the NWS headline as text (at most 200 bytes, ending
-  "NWS via mesh relay, unofficial."), then the radar card with
-  `Data.reply_id` set to the text.
-- In force: the card again every `--radar-every` seconds.
+- New warning: the NWS headline and the counties as text (at most 200
+  bytes, ending "NWS via mesh relay, unofficial."), then its **outline
+  card** with `Data.reply_id` set to the text. Once.
+- Radar: one **radar card** for all active warnings with a polygon, with no
+  `reply_id`. Every `--radar-every` seconds, and at once when a warning
+  starts, changes or ends. Each one replaces the last.
 - Update: as a new warning; the warning it replaces stops.
-- Cancellation: a short "CANCELLED" text; nothing more for that warning.
-- Expiry: nothing more.
-- Radar stale or unavailable: the text still goes out, no card.
+- Cancellation: a short "CANCELLED" text; the radar card that follows
+  leaves that warning out.
+- Expiry: nothing more for that warning. When no warning is left, radar
+  cards stop.
+- Radar stale or unavailable: texts and outlines still go out, no radar card.
 
-The card is a square area around the warning outline with a margin, at
-least 0.45° of longitude wide. Radar comes from the Iowa Environmental
-Mesonet's US NEXRAD base reflectivity composite, whose colours convert back
-to exact dBZ. Each card cell samples 4 × 4 pixels and keeps the 4th
-strongest, so storm cores keep their strength and lone bright speckles
-(clutter) drop out. dBZ map to the usual radar colours at 20, 30, 40, 45, 50
-and 60. The canvas is 48 × 48 cells, or 40 or 32 when the packet would not
-fit 233 bytes. The outline is the warning polygon, in NWS colours.
+Both cards are `PacketMedia` with `im4_area` set, so clients draw them over
+their own map. Clients should keep one radar card per sending node, the
+newest, drawn under the outlines; and each outline with the warning text it
+replies to. Sending radar once for all warnings keeps it from being drawn
+twice where warning areas overlap, and costs less airtime.
+
+**Outline card**: the warning polygon alone, as an im4 vector path in NWS
+colours, on a square area around it with a margin, at least 0.45° of
+longitude wide. The grid is 128 × 128 cells, or coarser if the packet would
+not fit 233 bytes; a typical outline is 35–50 bytes.
+
+**Radar card**: a raster layer over a square area around every warning
+polygon. Radar comes from the Iowa Environmental Mesonet's US NEXRAD base
+reflectivity composite, whose colours convert back to exact dBZ. Each cell
+samples 4 × 4 pixels and keeps the 4th strongest, so storm cores keep their
+strength and lone bright speckles (clutter) drop out. dBZ map to the usual
+radar colours at 20, 30, 40, 45, 50 and 60. The canvas is 48 × 48 cells, or
+40 or 32 when the packet would not fit; when even 32 does not fit, light rain
+(under 30 dBZ) is left out, then everything under 45 dBZ, down to 24 cells.
+A colour always means the same reflectivity. A picture with no echo is still
+sent, to replace the last one.
 
 ## Limits
 
 - Only official NWS products are relayed; nothing is invented or changed,
   apart from `--test-alert-at`. Warnings without a polygon get text only.
 - US radar only; a polygon split in several parts uses its largest part.
-- No base map is sent: clients draw the card over their own map tiles, or on
-  its own.
+- No base map is sent: clients draw the cards over their own map tiles.
+- Warnings far apart share one radar card, so its cells get coarser.
 - Not tested with a radio or a receiving client yet.
 
 ## Layout
