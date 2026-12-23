@@ -1,7 +1,7 @@
 // The im4 radar card: reflectivity in radar colours and the warning outline,
 // on a square canvas pinned to a map area.
 import { mx, my, lonOf, latOf } from './mercator.mjs';
-import { encodePacketMedia } from './packet.mjs';
+import { encodePacketMedia, payloadLimit } from './packet.mjs';
 
 // Radar colours (dBZ threshold, 0xRGB in the rgb4096 profile).
 export const LEVELS = [[20, 0x0d0], [30, 0x080], [40, 0xfe0], [45, 0xf80], [50, 0xd00], [60, 0xd0d]];
@@ -56,7 +56,8 @@ export function chooseArea(polygon, { margin = 0.35, minWidth = 0.45 } = {}) {
  * (PacketMedia), area, edges, cells, document }, on the finest canvas whose
  * packet fits.
  */
-export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES }) {
+export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, aead = true }) {
+  const limit = payloadLimit({ reply: true, aead }); // a reply to the warning's text
   for (const cells of sizes) {
     const points = [];
     for (const [lat, lon] of alert.polygon) {
@@ -68,7 +69,7 @@ export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES }) {
     if (points.length > 1 && points[0][0] === points.at(-1)[0] && points[0][1] === points.at(-1)[1]) points.pop();
     if (points.length < 3) continue;
     const card = cardOf({
-      Im4, area, cells, palette: [OUTLINE[alert.event] ?? 0xf0f],
+      Im4, area, cells, limit, palette: [OUTLINE[alert.event] ?? 0xf0f],
       figures: [{ type: 'path', points, closed: true, style: { stroke: 0, strokeWidth: 1 } }],
     });
     if (card) return { kind: 'outline', ...card };
@@ -83,14 +84,15 @@ export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES }) {
  * fetched once per canvas size. A picture with no echo is still sent, so it
  * replaces the last one.
  */
-export async function buildRadarCard({ Im4, area, radarFor, attempts = ATTEMPTS }) {
+export async function buildRadarCard({ Im4, area, radarFor, attempts = ATTEMPTS, aead = true }) {
+  const limit = payloadLimit({ reply: false, aead });
   const radar = new Map(); // cells -> dBZ
   for (const { detail, levels, sizes } of attempts) {
     for (const cells of sizes) {
       if (!radar.has(cells)) radar.set(cells, await radarFor(Im4.mapAreaEdges(area, cells, cells), cells));
       const pixels = Array.from(radar.get(cells), (dbz) => colourOf(dbz, levels));
       const card = cardOf({
-        Im4, area, cells, palette: [0x000], // im4 needs one; no figure uses it
+        Im4, area, cells, limit, palette: [0x000], // im4 needs one; no figure uses it
         figures: [{ type: 'raster', x: 0, y: 0, width: cells, height: cells, pixels, transparent: NO_ECHO }],
       });
       if (card) return { kind: 'radar', ...card, detail };
@@ -99,7 +101,7 @@ export async function buildRadarCard({ Im4, area, radarFor, attempts = ATTEMPTS 
   throw new Error('radar card does not fit in one packet at any size');
 }
 
-function cardOf({ Im4, area, cells, palette, figures }) {
+function cardOf({ Im4, area, cells, limit, palette, figures }) {
   const document = {
     mode: figures.some((f) => f.type === 'raster') ? 'mixed' : 'vector', width: cells, height: cells, profile: 'rgb4096',
     palette, background: null, initialStyle: { stroke: 0, strokeWidth: 1 }, figures,
@@ -108,7 +110,7 @@ function cardOf({ Im4, area, cells, palette, figures }) {
   const areaE7 = { northI: Math.round(area.north * 1e7), westI: Math.round(area.west * 1e7), eastI: Math.round(area.east * 1e7) };
   try {
     const edges = Im4.mapAreaEdges(area, cells, cells);
-    return { bytes, media: encodePacketMedia({ im4: bytes, area: areaE7 }), area, edges, cells, document };
+    return { bytes, media: encodePacketMedia({ im4: bytes, area: areaE7 }, limit), area, edges, cells, document };
   } catch {
     return null; // too big for one packet
   }

@@ -34,7 +34,8 @@ npm test
 | `--user-agent` | `wx-relay prototype` | NWS asks for an app name and a contact |
 | `--test-alert-at LAT,LON` | | Add a made-up warning there, labelled TEST in everything sent |
 | `--state FILE` | | Keep what was sent here, so a restart does not send it again |
-| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`); options on the command line win |
+| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`, `aead`); options on the command line win |
+| `--no-aead` | | The channel has no AEAD encryption: cards may use the 12 bytes otherwise kept for it (`"aead": false` in the config file) |
 | `--once` | | One check, then exit |
 
 A text that fails to send is tried again at the next check, and a warning
@@ -96,7 +97,13 @@ twice where warning areas overlap, and costs less airtime.
 **Outline card**: the warning polygon alone, as an im4 vector path in NWS
 colours, on a square area around it with a margin, at least 0.45° of
 longitude wide. The grid is 128 × 128 cells, or coarser if the packet would
-not fit 233 bytes; a typical outline is 35–50 bytes.
+not fit; a typical outline is 35–50 bytes.
+
+Packet size: the firmware refuses a packet whose encoded `Data` and 16-byte
+header exceed the 255-byte LoRa frame, and keeps 12 bytes more on channels
+with AEAD encryption. So `PacketMedia` can be at most 232 bytes, 227 as a
+reply (`reply_id` costs 5), and 12 less with AEAD: 220 and 215. Cards keep
+to the AEAD limits unless `--no-aead` is given.
 
 **Radar card**: a raster layer over a square area around every warning
 polygon. Radar comes from the Iowa Environmental Mesonet's US NEXRAD base

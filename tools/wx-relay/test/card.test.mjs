@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { chooseArea, buildOutlineCard, buildRadarCard, colourOf, ATTEMPTS, LEVELS, OUTLINE_SIZES } from '../src/card.mjs';
-import { decodePacketMedia } from '../src/packet.mjs';
+import { decodePacketMedia, payloadLimit } from '../src/packet.mjs';
 import { radarStatus, fetchReflectivity } from '../src/radar.mjs';
 import { mx, my } from '../src/mercator.mjs';
 import { testAlert } from '../src/nws.mjs';
@@ -35,7 +35,7 @@ test('the outline card is the warning polygon alone, on a fine grid, pinned to i
   const card = buildOutlineCard({ Im4, alert, area });
   assert.equal(card.kind, 'outline');
   assert.equal(card.cells, OUTLINE_SIZES[0]);
-  assert.ok(card.media.length <= 233);
+  assert.ok(card.media.length <= payloadLimit({ reply: true }));
   const m = decodePacketMedia(card.media);
   assert.deepEqual(m.area, { northI: Math.round(area.north * 1e7), westI: Math.round(area.west * 1e7), eastI: Math.round(area.east * 1e7) });
   const doc = Im4.decode(m.im4);
@@ -53,14 +53,14 @@ test('the outline card is the warning polygon alone, on a fine grid, pinned to i
 });
 
 test('an outline with too many vertices for the finest grid uses a coarser one', () => {
-  // A jagged polygon of 300 vertices; real NWS polygons have a few dozen.
-  const polygon = Array.from({ length: 300 }, (_, i) => {
-    const a = (i / 300) * 2 * Math.PI, r = 0.2 + (i % 2) * 0.05;
+  // A jagged polygon of 250 vertices; real NWS polygons have a few dozen.
+  const polygon = Array.from({ length: 250 }, (_, i) => {
+    const a = (i / 250) * 2 * Math.PI, r = 0.2 + (i % 2) * 0.05;
     return [34.5 + r * Math.sin(a), -98.4 + r * Math.cos(a)];
   });
   const card = buildOutlineCard({ Im4, alert: { ...alert, polygon }, area: chooseArea(polygon) });
   assert.ok(card.cells < OUTLINE_SIZES[0]);
-  assert.ok(card.media.length <= 233);
+  assert.ok(card.media.length <= payloadLimit({ reply: true }));
 });
 
 test('the radar card is the radar alone, pinned to its area', async () => {
@@ -75,6 +75,16 @@ test('the radar card is the radar alone, pinned to its area', async () => {
   assert.deepEqual(doc.figures.map((f) => f.type), ['raster']);
   assert.equal(doc.figures[0].pixels[0], 0x080);
   assert.equal(doc.figures[0].pixels[47], 0); // no echo: transparent
+});
+
+test('without the AEAD margin a card may use the 12 bytes it keeps', async () => {
+  const busy = (edges, cells) => new Float32Array(cells * cells).map((_, i) => 20 + ((i * 7919) % 45));
+  const attempts = [{ detail: 'full', levels: LEVELS, sizes: [48, 44, 40, 36, 32, 28, 24, 20, 16, 12] }];
+  const safe = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: busy, attempts });
+  const roomy = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: busy, attempts, aead: false });
+  assert.ok(safe.media.length <= payloadLimit({ aead: true }));
+  assert.ok(roomy.media.length <= payloadLimit({ aead: false }));
+  assert.ok(roomy.cells >= safe.cells);
 });
 
 test('a radar card with no echo is still made, so it replaces the last one', async () => {
@@ -92,7 +102,7 @@ const noise = (edges, cells) => {
 test('a radar card too big for one packet is made on a coarser canvas', async () => {
   const card = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: noise, attempts: [{ detail: 'full', levels: LEVELS, sizes: [48, 24, 12] }] });
   assert.ok(card.cells < 48);
-  assert.ok(card.media.length <= 233);
+  assert.ok(card.media.length <= payloadLimit());
 });
 
 test('a radar picture too busy for any canvas keeps only its stronger echoes, in the full scale\'s colours', async () => {
@@ -100,7 +110,7 @@ test('a radar picture too busy for any canvas keeps only its stronger echoes, in
   const radarFor = (edges, cells) => { calls++; return noise(edges, cells); };
   const card = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor });
   assert.notEqual(card.detail, 'full');
-  assert.ok(card.media.length <= 233);
+  assert.ok(card.media.length <= payloadLimit());
   const kept = ATTEMPTS.find((a) => a.detail === card.detail).levels.map(([, c]) => c);
   const raster = card.document.figures.find((f) => f.type === 'raster');
   assert.ok(raster.pixels.every((c) => c === 0 || kept.includes(c)));

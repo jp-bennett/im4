@@ -32,6 +32,7 @@ const { values: cli } = parseArgs({
     state: { type: 'string' },
     'test-alert-at': { type: 'string' },
     once: { type: 'boolean' },
+    'no-aead': { type: 'boolean' },
   },
 });
 
@@ -53,6 +54,8 @@ const o = {
   state: cli.state ?? file.state,
   testAlertAt: cli['test-alert-at'] ?? file.testAlertAt,
   texts: file.texts ?? true, // false: cards only, no text messages
+  // Leave room for AEAD channel encryption unless told the channel has none.
+  aead: cli['no-aead'] ? false : (file.aead ?? true),
   once: cli.once ?? false,
 };
 
@@ -79,10 +82,11 @@ const relay = new Relay(
   {
     fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
     radarStatus: () => radarStatus({ userAgent: o.userAgent }),
-    makeOutline: (alert) => buildOutlineCard({ Im4, alert, area: chooseArea(alert.polygon) }),
+    makeOutline: (alert) => buildOutlineCard({ Im4, alert, area: chooseArea(alert.polygon), aead: o.aead }),
     makeRadar: (alerts, status) =>
       buildRadarCard({
         Im4,
+        aead: o.aead,
         // A smaller margin than an outline's: the area already spans every warning.
         area: chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
         radarFor: (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }),

@@ -3,7 +3,21 @@
 // north_i = 1, west_i = 2, east_i = 3, all sfixed32 in 1e-7 degrees).
 
 export const PORTNUM = 80; // PACKET_MEDIA_APP
-export const PAYLOAD_LIMIT = 233; // Data.payload
+
+// The firmware refuses a packet (TOO_LARGE, Router.cpp) whose encoded Data
+// and 16-byte header exceed the 255-byte LoRa frame, and keeps 12 more
+// bytes on channels with AEAD encryption. Data holds portnum (2 bytes), the
+// payload (tag, length, bytes), bitfield (2 bytes, always set by the
+// firmware) and, for a reply, reply_id (5 bytes).
+const LORA_FRAME = 255, HEADER = 16, AEAD_OVERHEAD = 12;
+
+/** The largest payload that fits one packet. */
+export function payloadLimit({ reply = false, aead = true } = {}) {
+  const budget = LORA_FRAME - HEADER - (aead ? AEAD_OVERHEAD : 0) - 2 - 2 - (reply ? 5 : 0);
+  let n = budget - 2;
+  while (n + 1 + varint(n).length > budget) n--;
+  return n;
+}
 
 function varint(n) {
   const out = [];
@@ -18,15 +32,18 @@ function fixed32(n) {
   return [...b];
 }
 
-/** Encodes { im4: Uint8Array, base?: number, area?: { northI, westI, eastI } }. */
-export function encodePacketMedia({ im4, base, area }) {
+/**
+ * Encodes { im4: Uint8Array, base?: number, area?: { northI, westI, eastI } },
+ * throwing if it is over limit bytes (see payloadLimit).
+ */
+export function encodePacketMedia({ im4, base, area }, limit = payloadLimit()) {
   const out = [0x0a, ...varint(im4.length), ...im4];
   if (base) out.push(0x1d, ...fixed32(base));
   if (area) {
     const body = [0x0d, ...fixed32(area.northI), 0x15, ...fixed32(area.westI), 0x1d, ...fixed32(area.eastI)];
     out.push(0x22, ...varint(body.length), ...body);
   }
-  if (out.length > PAYLOAD_LIMIT) throw new Error(`PacketMedia is ${out.length} bytes, over ${PAYLOAD_LIMIT}`);
+  if (out.length > limit) throw new Error(`PacketMedia is ${out.length} bytes, over ${limit}`);
   return Uint8Array.from(out);
 }
 
