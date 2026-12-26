@@ -83,9 +83,12 @@ update: `git pull`, rebuild `build/im4.js` if the library changed, and
   text, so it replaces the old outline. NWS updates warnings often during a
   storm, and a text for each floods every phone on the channel. An update to
   a warning the relay never announced is sent as a new warning.
-- Cancellation: a short "CANCELLED" text; the radar card that follows
-  leaves that warning out.
-- Expiry: nothing more for that warning.
+- Cancellation: a short "CANCELLED" text, then an empty outline card as a
+  reply to the warning's text, which clears its outline; the radar card that
+  follows leaves that warning out.
+- Expiry: an empty outline card as a reply to the warning's text, which
+  clears its outline; then nothing more for that warning. If the relay was
+  stopped when the warning expired, this is sent after it starts again.
 - No warning left: one empty radar card, which clears the map; then nothing.
 - Radar stale or unavailable: texts and outlines still go out, no radar card.
 
@@ -99,7 +102,9 @@ Clients that do not draw `PacketMedia` show nothing.
 Both cards are `PacketMedia` with `im4_area` set, so clients draw them over
 their own map. Clients should keep one radar card per sending node, the
 newest, drawn under the outlines; and each outline with the warning text it
-replies to. Sending radar once for all warnings keeps it from being drawn
+replies to, replacing it with a later outline card that replies to the same
+text. An outline card with no figures (about 22 bytes) means the warning has
+ended: remove its outline. Sending radar once for all warnings keeps it from being drawn
 twice where warning areas overlap, and costs less airtime.
 
 **Outline card**: the warning polygon alone, as an im4 vector path in NWS

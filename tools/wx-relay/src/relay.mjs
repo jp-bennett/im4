@@ -5,13 +5,16 @@
 // - An update (NWS messageType Update): treated as a new warning; the
 //   alerts it replaces stop.
 // - A cancellation: a short text, then nothing more for that warning.
-// - On expiry: nothing more.
+// - On expiry: nothing more, but see outlines below.
 // - Each warning with a polygon: its text, then an outline card (the
 //   polygon alone) as a reply to the text, once.
 // - An update to a warning already announced sends no text: its outline
 //   card replies to the original text, so it replaces the old outline. NWS
 //   updates warnings often during a storm; a text for each would flood
 //   every phone on the channel.
+// - When a warning with an outline card expires or is cancelled: an empty
+//   outline card as a reply to its text, so it replaces the outline and the
+//   client's map clears. Kept across restarts until sent.
 // - One radar card for all active warnings with polygons, standing alone:
 //   every radarEvery seconds, and at once when the set of warnings changes.
 //   Each replaces the last, so radar is never drawn twice over one place.
@@ -64,6 +67,7 @@ export class Relay {
     this.deps = deps;
     this.config = config;
     this.tracked = new Map(); // alert id -> { alert, textId, outlineSent }
+    this.clearing = []; // { alert, textId }: outlines still to be cleared
     this.seen = new Map(); // ids already handled (cancellations too) -> expiry, ms
     this.radar = { last: null, key: null, area: null }; // last radar card: Date (null: no radar in it), warning ids, area
   }
@@ -73,6 +77,7 @@ export class Relay {
     return {
       seen: [...this.seen],
       tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, outlineSent: t.outlineSent })),
+      clearing: this.clearing,
       radar: { last: this.radar.last?.getTime() ?? null, key: this.radar.key, area: this.radar.area },
     };
   }
@@ -81,14 +86,23 @@ export class Relay {
   restore(state, now = this.deps.now()) {
     this.seen = new Map(state?.seen ?? []);
     this.tracked = new Map();
+    this.clearing = [...(state?.clearing ?? [])];
     for (const t of state?.tracked ?? []) {
-      if (new Date(t.alert.expires) <= now) continue;
       // Older state files have lastCard instead: a card then carried the outline.
       const outlineSent = t.outlineSent ?? (t.lastCard !== null && t.lastCard !== undefined);
+      if (new Date(t.alert.expires) <= now) {
+        this.#clearOutline({ alert: t.alert, textId: t.textId, outlineSent });
+        continue;
+      }
       this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, outlineSent });
     }
     const last = state?.radar?.last ?? null;
     this.radar = { last: last === null ? null : new Date(last), key: state?.radar?.key ?? null, area: state?.radar?.area ?? null };
+  }
+
+  // An outline that went out as a reply to a text is cleared the same way.
+  #clearOutline(t) {
+    if (t.outlineSent && t.textId !== undefined && t.textId !== null) this.clearing.push({ alert: t.alert, textId: t.textId });
   }
 
   async tick(extraAlerts = []) {
@@ -122,7 +136,10 @@ export class Relay {
         continue;
       }
       this.seen.set(alert.id, expires);
-      for (const ref of alert.references) this.tracked.delete(ref);
+      for (const ref of alert.references) {
+        if (cancel && this.tracked.has(ref)) this.#clearOutline(this.tracked.get(ref));
+        this.tracked.delete(ref);
+      }
       if (cancel) {
         log(`cancelled: ${alert.event} (${alert.id})`);
         continue;
@@ -139,6 +156,7 @@ export class Relay {
     for (const [id, t] of this.tracked) {
       if (new Date(t.alert.expires) <= now) {
         log(`expired: ${t.alert.event} (${id})`);
+        this.#clearOutline(t);
         this.tracked.delete(id);
       }
     }
@@ -155,6 +173,18 @@ export class Relay {
         log(`outline: ${card.cells}x${card.cells}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B (${t.alert.id})`);
       } catch (e) {
         log(`outline failed for ${t.alert.id}, will retry: ${e.message}`);
+      }
+    }
+
+    // Outlines of warnings that ended: an empty card replaces each.
+    for (const c of [...this.clearing]) {
+      try {
+        const card = await this.deps.makeOutline(c.alert, { cleared: true });
+        await sender.sendMedia(card.media, c.textId, card);
+        this.clearing.splice(this.clearing.indexOf(c), 1);
+        log(`outline: cleared (${c.alert.id})`);
+      } catch (e) {
+        log(`outline clear failed for ${c.alert.id}, will retry: ${e.message}`);
       }
     }
 
