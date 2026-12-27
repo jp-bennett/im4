@@ -191,6 +191,10 @@ built against the draft.
   generated empty card that clears the map. Recorded just before updates
   stopped sending texts and before the AEAD size limit, so some radar cards
   are up to 230 bytes.
+- `samples/alerts-test-sequence/`: what `--protocol alerts` sends through
+  a scripted TEST sequence (a tornado warning, its update, a second warning,
+  the first one's cancellation, then the last one expiring), with synthetic
+  radar; `make.mjs` regenerates it. Every alert has status `TEST`.
 - `test/`: `node --test`; `make_fixtures.py` writes `fixtures.json` from the
   generated protobuf code and Pillow, and `make_alert_fixtures.py` writes
   `alert_fixtures.json` from code generated from the draft
