@@ -1571,6 +1571,155 @@ void main() {
     });
   });
 
+  group('limits', () {
+    /// Repeats the last figure [count] times in place.
+    void repeat(_Bits b, int count) {
+      _ext(b, _extRepeatColorRun);
+      b.bit(true);
+      b.bit(true); // short offset
+      b.write(0, 2);
+      b.zz(0, 3);
+      b.zz(0, 3);
+      b.compact(count - 2);
+      b.bit(false);
+    }
+
+    void dot(_Bits b) {
+      b.write(_opDot, 4);
+      _small.point(b, 2, 2);
+    }
+
+    void group(_Bits b, int count) {
+      _ext(b, _extGroup);
+      b.compact(count - 1);
+    }
+
+    _Bits stream(void Function(_Bits b) write, {int mode = 0}) {
+      final b = _Bits();
+      _small.header(b, mode: mode);
+      write(b);
+      b.end();
+      return b;
+    }
+
+    test('4096 figures decode, one more is rejected', () {
+      _Bits dots(int count) => stream((b) {
+        dot(b);
+        repeat(b, count - 1);
+      });
+      expect(_decode(dots(4096)).figures, hasLength(4096));
+      expect(() => _decode(dots(4097)), _damaged);
+    });
+
+    test('a repeated group counts itself and its figures each time', () {
+      // 63 dots and their group are 64 figures, so 64 groups are 4096.
+      _Bits groups(int count) => stream((b) {
+        group(b, 63);
+        dot(b);
+        repeat(b, 62);
+        repeat(b, count - 1);
+      });
+      expect(_decode(groups(64)).figures, hasLength(64));
+      expect(() => _decode(groups(65)), _damaged);
+    });
+
+    test('16384 path points decode, one more path is rejected', () {
+      _Bits paths(int count) => stream((b) {
+        b.write(_opPathAbsolute, 4);
+        b.bit(false);
+        b.compact(6); // eight points
+        for (var i = 0; i < 8; i++) {
+          _small.point(b, i, i);
+        }
+        repeat(b, count - 1);
+      });
+      expect(_decode(paths(2048)).figures, hasLength(2048));
+      expect(() => _decode(paths(2049)), _damaged);
+    });
+
+    test('16384 bytes of text decode, one more figure is rejected', () {
+      final text = Im4TxtCodec.encode('жжжж'); // eight UTF-8 bytes
+      _Bits texts(int count) => stream((b) {
+        _ext(b, _extEscape);
+        b.write(_ext2Text, 4);
+        _small.point(b, 1, 1);
+        b.write(0, 3); // default width, alignment and size
+        b.compact(text.bitLength);
+        b.im4txt(text.data, text.bitLength);
+        repeat(b, count - 1);
+      });
+      expect(_decode(texts(2048)).figures, hasLength(2048));
+      expect(() => _decode(texts(2049)), _damaged);
+    });
+
+    test('four full raster layers decode, a fifth is rejected', () {
+      _Bits layers(int count) => stream(mode: 1, (b) {
+        for (var i = 0; i < count; i++) {
+          _ext(b, _extRasterLayer);
+          _small.point(b, 0, 0);
+          b.write(4, 4); // white background
+          final body = _Bits()
+            ..write(3, 2)
+            ..bit(false)
+            ..write(255, 8) // 256 x 256
+            ..write(6 << 5, 8); // one solid color
+          final bytes = body.finish();
+          b.compact(bytes.length);
+          b.bytes(bytes);
+        }
+      });
+      expect(_decode(layers(4)).figures, hasLength(4));
+      expect(() => _decode(layers(5)), _damaged);
+    });
+
+    test('groups nest 8 deep, a ninth is rejected', () {
+      _Bits nested(int depth) => stream((b) {
+        for (var i = 0; i < depth; i++) {
+          group(b, 1);
+        }
+        dot(b);
+      });
+      expect(_decode(nested(8)).figures, hasLength(1));
+      expect(() => _decode(nested(9)), _damaged);
+    });
+
+    test('groups side by side are not nested', () {
+      final groups = stream((b) {
+        for (var i = 0; i < 9; i++) {
+          group(b, 1);
+          dot(b);
+        }
+      });
+      expect(_decode(groups).figures, hasLength(9));
+    });
+
+    test('a repeat of a repeat is rejected before it is copied', () {
+      // Billions of dots in 24 bytes: without a limit this runs out of memory.
+      final bomb = stream((b) {
+        group(b, 65536);
+        dot(b);
+        repeat(b, 65535);
+        repeat(b, 65536);
+      });
+      expect(() => _decode(bomb), _damaged);
+    });
+
+    test('the encoder refuses what a decoder would reject', () {
+      Im4Figure nested(int depth) => depth == 0
+          ? _dot(2, 2)
+          : Im4Group(figures: <Im4Figure>[nested(depth - 1)]);
+      final refused = throwsA(isA<Im4InvalidInputException>());
+      final dots = List<Im4Figure>.filled(4097, _dot(2, 2));
+      expect(() => _codec.encode(_doc(_small, dots)), refused);
+      expect(() => _codec.encode(_doc(_small, [nested(9)])), refused);
+      _expectRoundTrip(_doc(_small, [nested(8)]));
+      // A hidden figure is not written, so it does not count.
+      _expectRoundTrip(
+        _doc(_small, [_dot(2, 2), nested(9).withVisibility(false)]),
+      );
+    });
+  });
+
   group('groups', () {
     test('GROUP of two dots', () {
       // No style change ahead of the group, since its first figure already

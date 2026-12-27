@@ -36,11 +36,6 @@ constexpr int kExtBits = 4, kExt2Bits = 4, kExt2Text = 0, kExt2SetFont = 1, kFon
 constexpr int kDeltaWidths[4] = {3, 4, 5, 6};
 constexpr int kCoordinateOverscanMax = 16;
 
-// A repeat colour run without colour changes makes figures without reading
-// bits, so a damaged count could ask for billions of them (the Dart decoder
-// runs out of memory there). Runs beyond this are rejected as invalid.
-constexpr uint64_t kMaxRunFigures = 1u << 16;
-
 int margin(int size) { return std::min(kCoordinateOverscanMax, std::max(1, (size + 7) / 8)); }
 int valueCount(int size) { return size + margin(size) * 2; }
 int coordinateBits(int size) { return std::max(1, detail::bitLength(static_cast<uint32_t>(valueCount(size) - 1))); }
@@ -129,6 +124,12 @@ class Decoder
     ErrorSink &e_;
     Document *doc_ = nullptr;
     int w_ = 0, h_ = 0, xBits_ = 0, yBits_ = 0, scalarBits_ = 0;
+    size_t figures_ = 0, pathPoints_ = 0, textBytes_ = 0, rasterPixels_ = 0;
+    int groupDepth_ = 0;
+
+    bool count(const Figure &f);
+    bool countFigure();
+    bool enterGroup();
 
     bool readDimensions(int &width, int &height);
     int32_t localColorFromEntry(uint32_t entry);
@@ -152,6 +153,48 @@ class Decoder
     bool readRepeatDelta(int &dx, int &dy);
     bool validateFigure(const Figure &f);
 };
+
+// Counts a figure and, for a group, every figure in it against the limits in
+// im4.h. A repeat copies figures without reading them again, so count before
+// copying.
+bool Decoder::count(const Figure &f)
+{
+    if (f.type == FigureType::Group) {
+        if (!enterGroup())
+            return false;
+        for (const Figure &c : f.children)
+            if (!count(c))
+                return false;
+        groupDepth_--;
+        return true;
+    }
+    if (!countFigure())
+        return false;
+    pathPoints_ += f.points.size();
+    if (pathPoints_ > kMaxPathPoints)
+        return e_.invalid("im4 document has too many path points");
+    textBytes_ += f.text.size();
+    if (textBytes_ > kMaxTextBytes)
+        return e_.invalid("im4 document has too much text");
+    rasterPixels_ += f.pixels.size();
+    if (rasterPixels_ > kMaxRasterPixels)
+        return e_.invalid("im4 document has too many raster pixels");
+    return true;
+}
+
+bool Decoder::countFigure()
+{
+    if (++figures_ > kMaxFigures)
+        return e_.invalid("im4 document has too many figures");
+    return true;
+}
+
+bool Decoder::enterGroup()
+{
+    if (++groupDepth_ > kMaxGroupDepth)
+        return e_.invalid("im4 groups are nested too deeply");
+    return countFigure();
+}
 
 bool Decoder::readDimensions(int &width, int &height)
 {
@@ -409,9 +452,9 @@ bool Decoder::readDotRun(const Style &style, std::vector<Figure> &out)
 {
     bool deltaEncoded = r_.readBit();
     int shortBits = deltaEncoded ? kDeltaWidths[r_.readBits(2)] : 0;
-    uint64_t count = r_.readCompactUint() + 2;
+    uint64_t dots = r_.readCompactUint() + 2;
     std::vector<Point> points{readPoint()};
-    while (r_.ok() && points.size() < count) {
+    while (r_.ok() && points.size() < dots) {
         if (!deltaEncoded) {
             points.push_back(readPoint());
             continue;
@@ -430,6 +473,8 @@ bool Decoder::readDotRun(const Style &style, std::vector<Figure> &out)
         f.type = FigureType::Dot;
         f.style = style;
         f.p[0] = p;
+        if (!count(f))
+            return false;
         out.push_back(f);
     }
     return true;
@@ -520,9 +565,10 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
     if (!r_.ok())
         return false;
     auto one = [&](bool ok) {
-        if (ok)
-            out.figures.push_back(std::move(f));
-        return ok;
+        if (!ok || !count(f))
+            return false;
+        out.figures.push_back(std::move(f));
+        return true;
     };
     switch (subop) {
     case kExtSetStyle: {
@@ -619,10 +665,14 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
         int dx, dy;
         if (!readRepeatDelta(dx, dy))
             return false;
-        f = history[history.size() - distance];
+        const Figure &source = history[history.size() - distance];
+        if (!count(source))
+            return false;
+        f = source;
         translate(f, dx, dy);
         withStyle(f, style);
-        return one(true);
+        out.figures.push_back(std::move(f));
+        return true;
     }
     case kExtRepeatColorRun: {
         if (history.empty())
@@ -631,15 +681,13 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
         int dx, dy;
         if (!readRepeatDelta(dx, dy))
             return false;
-        uint64_t count = r_.readCompactUint() + 2;
+        uint64_t runLength = r_.readCompactUint() + 2;
         bool hasColorChanges = r_.readBit();
         if (!r_.ok())
             return false;
-        if (count > kMaxRunFigures)
-            return e_.invalid("im4 repeat color run is too long");
         Figure previous = history.back();
         Style runStyle = style;
-        for (uint64_t i = 0; i < count; i++) {
+        for (uint64_t i = 0; i < runLength; i++) {
             if (i > 0 && hasColorChanges) {
                 int32_t color = optionalLocalColor();
                 if (!r_.ok())
@@ -647,6 +695,8 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
                 runStyle = style;
                 (strokeColorRun ? runStyle.stroke : runStyle.fill) = color;
             }
+            if (!count(previous))
+                return false;
             Figure next = previous;
             translate(next, dx, dy);
             withStyle(next, runStyle);
@@ -694,12 +744,14 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
             return e_.invalid("im4 raster layer is only valid in mixed mode");
         return one(readRasterLayer(f));
     case kExtGroup: {
-        uint64_t count = r_.readCompactUint() + 1;
+        if (!enterGroup())
+            return false;
+        uint64_t size = r_.readCompactUint() + 1;
         Style nestedStyle = style;
         TextState nestedText = text;
         std::vector<Figure> nestedHistory, figures;
         auto addNested = [&](std::vector<Figure> &next) {
-            if (figures.size() + next.size() > count)
+            if (figures.size() + next.size() > size)
                 return e_.invalid("im4 group contains too many figures");
             for (Figure &g : next) {
                 figures.push_back(g);
@@ -708,7 +760,7 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
             return true;
         };
         // Every iteration reads at least an opcode, so the loop ends with the data.
-        while (r_.ok() && figures.size() < count) {
+        while (r_.ok() && figures.size() < size) {
             uint32_t op = r_.readBits(kOpBits);
             if (!r_.ok())
                 return false;
@@ -740,6 +792,8 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
                 }
                 if (!r_.ok())
                     return false;
+                if (!count(nestedHistory.back()))
+                    return false;
                 Figure g = nestedHistory.back();
                 translate(g, dx, dy);
                 withStyle(g, nestedStyle);
@@ -765,7 +819,7 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
             }
             default: {
                 Figure g;
-                if (!readFigure(static_cast<int>(op), nestedStyle, g))
+                if (!readFigure(static_cast<int>(op), nestedStyle, g) || !count(g))
                     return false;
                 next.push_back(std::move(g));
                 if (!addNested(next))
@@ -779,7 +833,9 @@ bool Decoder::readExtended(const Style &style, std::vector<Figure> &history, boo
         f.type = FigureType::Group;
         f.style = style;
         f.children = std::move(figures);
-        return one(true);
+        groupDepth_--;
+        out.figures.push_back(std::move(f));
+        return true;
     }
     default:
         return e_.unsupported("Unknown im4 extended opcode");
@@ -947,6 +1003,8 @@ bool Decoder::run(Document &doc)
             }
             if (!r_.ok())
                 return false;
+            if (!count(history.back()))
+                return false;
             Figure f = history.back();
             translate(f, dx, dy);
             withStyle(f, current);
@@ -972,7 +1030,7 @@ bool Decoder::run(Document &doc)
         }
         default: {
             Figure f;
-            if (!readFigure(static_cast<int>(op), current, f))
+            if (!readFigure(static_cast<int>(op), current, f) || !count(f))
                 return false;
             if (!addFigure(std::move(f)))
                 return false;
