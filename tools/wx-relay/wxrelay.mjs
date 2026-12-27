@@ -12,6 +12,7 @@ import { Relay, TEXT_LIMIT } from './src/relay.mjs';
 import { DryRunSender, MeshtasticSender } from './src/senders.mjs';
 import { Im4 } from './src/im4.mjs';
 import { payloadLimit, SECURITY } from './src/packet.mjs';
+import { ALERTS_PORTNUM, encodeMapLayer, publicAlertFor } from './src/alerts.mjs';
 
 const DEFAULT_EVENTS = ['Tornado Warning', 'Severe Thunderstorm Warning', 'Flash Flood Warning'];
 const DEFAULT_USER_AGENT = 'wx-relay prototype';
@@ -34,6 +35,7 @@ const { values: cli } = parseArgs({
     'test-alert-at': { type: 'string' },
     once: { type: 'boolean' },
     security: { type: 'string' },
+    protocol: { type: 'string' },
     'no-aead': { type: 'boolean' }, // older name for --security plain
   },
 });
@@ -56,11 +58,17 @@ const o = {
   state: cli.state ?? file.state,
   testAlertAt: cli['test-alert-at'] ?? file.testAlertAt,
   texts: file.texts ?? true, // false: cards only, no text messages
+  // media: PacketMedia cards (port 80). alerts: WeatherAndAlerts (port 14), a draft.
+  protocol: cli.protocol ?? file.protocol ?? 'media',
   // Packets fit any channel, signed ones too, unless told what the channel is.
   security: cli.security ?? (cli['no-aead'] ? 'plain' : undefined) ?? file.security ?? (file.aead === false ? 'plain' : 'any'),
   once: cli.once ?? false,
 };
 
+if (!['media', 'alerts'].includes(o.protocol)) {
+  console.error('--protocol must be media or alerts');
+  process.exit(2);
+}
 if (!SECURITY.includes(o.security)) {
   console.error(`--security must be one of ${SECURITY.join(', ')}`);
   process.exit(2);
@@ -84,21 +92,45 @@ const sender = o.dryRun
 
 const testAlerts = o.testAlertAt ? [testAlert(...o.testAlertAt.split(',').map(Number), new Date())] : [];
 
+// Radar as a WeatherAndAlerts MapLayer, for the alerts protocol: stale after
+// three radar periods, listing the alerts it covers.
+function mapLayer(status, alertIds) {
+  return (im4, area, limit) => {
+    const media = encodeMapLayer({
+      observed: Math.floor(status.generated.getTime() / 1000), staleAfter: 3 * o.radarEvery,
+      alertIds, area, im4, source: 'NEXRAD',
+    });
+    if (media.length > limit) throw new Error(`MapLayer is ${media.length} bytes, over ${limit}`);
+    return { media, portnum: ALERTS_PORTNUM };
+  };
+}
+
 const relay = new Relay(
   {
     fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
     radarStatus: () => radarStatus({ userAgent: o.userAgent }),
     makeOutline: (alert, { cleared = false } = {}) =>
       (cleared ? buildClearedOutlineCard : buildOutlineCard)({ Im4, alert, area: chooseArea(alert.polygon), security: o.security }),
-    makeRadar: (alerts, status, { outlines = false, area } = {}) =>
-      buildRadarCard({
+    makeAlert: (alert, m) => {
+      const { bytes, fields } = publicAlertFor(alert, { ...m, limit: payloadLimit({ security: o.security }) });
+      return { kind: 'alert', media: bytes, portnum: ALERTS_PORTNUM, fields, alertId: m.alertId };
+    },
+    makeRadar: (alerts, status, { outlines = false, area, alertIds = [] } = {}) => {
+      if (o.protocol === 'alerts' && !alerts.length) {
+        // No warning left: an empty layer clears clients' radar.
+        const e7 = { northI: Math.round(area.north * 1e7), westI: Math.round(area.west * 1e7), eastI: Math.round(area.east * 1e7) };
+        return { kind: 'radar', media: encodeMapLayer({ observed: Math.floor(Date.now() / 1000), area: e7 }), portnum: ALERTS_PORTNUM, area, cells: 0, bytes: new Uint8Array() };
+      }
+      return buildRadarCard({
         Im4,
         security: o.security,
+        wrap: o.protocol === 'alerts' ? mapLayer(status, alertIds) : undefined,
         // A smaller margin than an outline's: the area already spans every warning.
         area: area ?? chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
         outlines: outlines ? alerts : [],
         radarFor: status ? (edges, cells) => fetchReflectivity({ edges, cells, status, userAgent: o.userAgent }) : null,
-      }),
+      });
+    },
     sender,
     now: () => new Date(),
     log,
@@ -108,6 +140,7 @@ const relay = new Relay(
     radarEvery: o.radarEvery,
     maxRadarAge: o.maxRadarAge,
     texts: o.texts,
+    protocol: o.protocol,
     textLimit: Math.min(TEXT_LIMIT, payloadLimit({ security: o.security })),
   },
 );

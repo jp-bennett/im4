@@ -22,9 +22,15 @@ export class DryRunSender {
   }
   async sendMedia(media, replyId, card) {
     const file = this.#name('media.bin'); writeFileSync(file, media);
-    const preview = file.replace(/media\.bin$/, 'preview.png');
-    writeFileSync(preview, this.Im4.renderPng(card.bytes, { scale: Math.max(1, Math.round(384 / card.cells)) }));
-    this.#log({ kind: 'media', card: card.kind, id: this.n, portnum: PORTNUM, replyId, file, preview, bytes: media.length, area: card.area, edges: card.edges });
+    let preview;
+    if (card.bytes?.length && card.cells) {
+      preview = file.replace(/media\.bin$/, 'preview.png');
+      writeFileSync(preview, this.Im4.renderPng(card.bytes, { scale: Math.max(1, Math.round(384 / card.cells)) }));
+    }
+    this.#log({
+      kind: 'media', card: card.kind, id: this.n, portnum: card.portnum ?? PORTNUM, replyId, file, preview, bytes: media.length,
+      area: card.area, edges: card.edges, ...(card.fields ? { alert: { ...card.fields, polygon: undefined } } : {}),
+    });
     return this.n;
   }
 }
@@ -91,6 +97,6 @@ export class MeshtasticSender {
   }
 
   sendText(text) { return this.#call({ text }); }
-  sendMedia(media, replyId) { return this.#call({ media: Buffer.from(media).toString('base64'), portnum: PORTNUM, replyId }); }
+  sendMedia(media, replyId, card) { return this.#call({ media: Buffer.from(media).toString('base64'), portnum: card?.portnum ?? PORTNUM, replyId }); }
   close() { this.child?.stdin.end(); }
 }

@@ -27,7 +27,25 @@ export function normalise(feature) {
     references: (p.references ?? []).map((r) => r.identifier),
     polygon: outerRing(feature.geometry),
     test: false,
+    // For WeatherAndAlerts (alerts.mjs).
+    status: p.status ?? 'Actual',
+    severity: p.severity ?? null,
+    urgency: p.urgency ?? null,
+    certainty: p.certainty ?? null,
+    sameEvent: p.eventCode?.SAME?.[0] ?? '',
+    sameCodes: p.geocode?.SAME ?? [],
+    ugc: p.geocode?.UGC ?? [],
+    vtec: p.parameters?.VTEC?.[0] ?? null,
+    source: sourceName(p),
   };
+}
+
+// A short issuer name, as "NWS OUN" from the VTEC office KOUN.
+function sourceName(p) {
+  const office = p.parameters?.VTEC?.[0]?.split('.')[2];
+  if (office) return `NWS ${office.replace(/^[KP]/, '')}`;
+  const name = p.senderName ?? '';
+  return name.length <= 16 ? name : name.slice(0, 16);
 }
 
 function outerRing(geometry) {
@@ -68,5 +86,14 @@ export function testAlert(lat, lon, now) {
     references: [],
     polygon: [corner(-15, -7.5), corner(-15, 7.5), corner(15, 7.5), corner(15, -7.5)],
     test: true,
+    status: 'Test',
+    severity: 'Severe',
+    urgency: 'Immediate',
+    certainty: 'Observed',
+    sameEvent: 'SVR',
+    sameCodes: [],
+    ugc: [],
+    vtec: null,
+    source: 'TEST',
   };
 }
