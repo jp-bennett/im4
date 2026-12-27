@@ -64,9 +64,9 @@ test('the outline card is the warning polygon alone, on a fine grid, pinned to i
 });
 
 test('an outline with too many vertices for the finest grid uses a coarser one', () => {
-  // A jagged polygon of 250 vertices; real NWS polygons have a few dozen.
-  const polygon = Array.from({ length: 250 }, (_, i) => {
-    const a = (i / 250) * 2 * Math.PI, r = 0.2 + (i % 2) * 0.05;
+  // A jagged polygon of 150 vertices; real NWS polygons have a few dozen.
+  const polygon = Array.from({ length: 150 }, (_, i) => {
+    const a = (i / 150) * 2 * Math.PI, r = 0.2 + (i % 2) * 0.05;
     return [34.5 + r * Math.sin(a), -98.4 + r * Math.cos(a)];
   });
   const card = buildOutlineCard({ Im4, alert: { ...alert, polygon }, area: chooseArea(polygon) });
@@ -88,13 +88,13 @@ test('the radar card is the radar alone, pinned to its area', async () => {
   assert.equal(doc.figures[0].pixels[47], 0); // no echo: transparent
 });
 
-test('without the AEAD margin a card may use the 12 bytes it keeps', async () => {
+test('on a channel known not to sign, a card may use the bytes a signature would take', async () => {
   const busy = (edges, cells) => new Float32Array(cells * cells).map((_, i) => 20 + ((i * 7919) % 45));
   const attempts = [{ detail: 'full', levels: LEVELS, sizes: [48, 44, 40, 36, 32, 28, 24, 20, 16, 12] }];
   const safe = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: busy, attempts });
-  const roomy = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: busy, attempts, aead: false });
-  assert.ok(safe.media.length <= payloadLimit({ aead: true }));
-  assert.ok(roomy.media.length <= payloadLimit({ aead: false }));
+  const roomy = await buildRadarCard({ Im4, area: chooseArea(alert.polygon), radarFor: busy, attempts, security: 'plain' });
+  assert.ok(safe.media.length <= payloadLimit());
+  assert.ok(roomy.media.length <= payloadLimit({ security: 'plain' }));
   assert.ok(roomy.cells >= safe.cells);
 });
 

@@ -34,8 +34,8 @@ npm test
 | `--user-agent` | `wx-relay prototype` | NWS asks for an app name and a contact |
 | `--test-alert-at LAT,LON` | | Add a made-up warning there, labelled TEST in everything sent |
 | `--state FILE` | | Keep what was sent here, so a restart does not send it again |
-| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`, `aead`); options on the command line win |
-| `--no-aead` | | The channel has no AEAD encryption: cards may use the 12 bytes otherwise kept for it (`"aead": false` in the config file) |
+| `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`, `security`); options on the command line win |
+| `--security` | `any` | What the channel adds to each packet, which sets how big texts and cards may be: `any` fits every channel, `aead` for a channel with AEAD encryption, `plain` for one with neither AEAD nor signing (`--no-aead` is an older name for `plain`) |
 | `--once` | | One check, then exit |
 
 A text that fails to send is tried again at the next check, and a warning
@@ -113,10 +113,20 @@ longitude wide. The grid is 128 × 128 cells, or coarser if the packet would
 not fit; a typical outline is 35–50 bytes.
 
 Packet size: the firmware refuses a packet whose encoded `Data` and 16-byte
-header exceed the 255-byte LoRa frame, and keeps 12 bytes more on channels
-with AEAD encryption. So `PacketMedia` can be at most 232 bytes, 227 as a
-reply (`reply_id` costs 5), and 12 less with AEAD: 220 and 215. Cards keep
-to the AEAD limits unless `--no-aead` is given.
+header exceed the 255-byte LoRa frame. On a channel with AEAD encryption the
+tag takes 12 bytes. On a channel without it, the firmware signs broadcasts
+unless the node's packet signature policy is Compatible; the signature takes
+66 bytes, and a packet too big to sign goes out unsigned, which nodes in
+Strict mode drop. So `PacketMedia` can be at most:
+
+| `--security` | Card | Card as a reply | Text |
+| --- | --- | --- | --- |
+| `any` (signed) | 166 | 161 | 166 |
+| `aead` | 220 | 215 | 200 |
+| `plain` | 232 | 227 | 200 |
+
+Texts are kept to 200 bytes in any case. A card that does not fit is made
+smaller, as described above.
 
 **Radar card**: a raster layer over a square area around every warning
 polygon. Radar comes from the Iowa Environmental Mesonet's US NEXRAD base
@@ -125,7 +135,7 @@ samples 4 × 4 pixels and keeps the 4th strongest, so storm cores keep their
 strength and lone bright speckles (clutter) drop out. dBZ map to the usual
 radar colours at 20, 30, 40, 45, 50 and 60. The canvas is 48 × 48 cells, or
 40 or 32 when the packet would not fit; when even 32 does not fit, light rain
-(under 30 dBZ) is left out, then everything under 45 dBZ, down to 24 cells.
+(under 30 dBZ) is left out, then everything under 45 dBZ, down to 16 cells.
 A colour always means the same reflectivity. A picture with no echo is still
 sent, to replace the last one.
 

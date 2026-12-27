@@ -29,7 +29,7 @@
 // - snapshot() and restore() carry this state across restarts, so a restart
 //   does not announce the same warnings again.
 
-export const TEXT_LIMIT = 200; // bytes of UTF-8, within Data.payload
+export const TEXT_LIMIT = 200; // bytes of UTF-8, at most; less on a signed channel (see textLimit)
 
 export function truncateUtf8(text, limit = TEXT_LIMIT) {
   if (Buffer.byteLength(text) <= limit) return text;
@@ -41,27 +41,27 @@ export function truncateUtf8(text, limit = TEXT_LIMIT) {
 const ATTRIBUTION = '. NWS via mesh relay, unofficial.';
 
 // The attribution always survives: a long area list is shortened instead.
-function withAttribution(text) {
-  return truncateUtf8(text, TEXT_LIMIT - Buffer.byteLength(ATTRIBUTION)) + ATTRIBUTION;
+function withAttribution(text, limit) {
+  return truncateUtf8(text, limit - Buffer.byteLength(ATTRIBUTION)) + ATTRIBUTION;
 }
 
-export function warningText(alert) {
+export function warningText(alert, limit = TEXT_LIMIT) {
   const prefix = alert.test && !/^TEST/.test(alert.headline ?? '') ? 'TEST ' : '';
   // NWS headlines name the office, not the area, so the area is added.
   const area = alert.areaDesc ? ` for ${alert.areaDesc}` : '';
   const body = alert.headline ? `${alert.headline}${area}` : `${alert.event}${area} until ${alert.expires}`;
-  return withAttribution(`${prefix}${body}`);
+  return withAttribution(`${prefix}${body}`, limit);
 }
 
-export function cancelText(alert) {
-  return withAttribution(`${alert.test ? 'TEST ' : ''}CANCELLED: ${alert.event} for ${alert.areaDesc}`);
+export function cancelText(alert, limit = TEXT_LIMIT) {
+  return withAttribution(`${alert.test ? 'TEST ' : ''}CANCELLED: ${alert.event} for ${alert.areaDesc}`, limit);
 }
 
 export class Relay {
   /**
    * deps: { fetchAlerts(), radarStatus(), makeOutline(alert),
    *   makeRadar(alerts, status), sender, now(), log }
-   * config: { events: Set<string>, radarEvery, maxRadarAge } (seconds)
+   * config: { events: Set<string>, radarEvery, maxRadarAge, texts, textLimit } (seconds)
    */
   constructor(deps, config) {
     this.deps = deps;
@@ -130,7 +130,10 @@ export class Relay {
       let textId;
       try {
         if (updated) textId = updated.textId;
-        else if (this.config.texts !== false) textId = await sender.sendText(cancel ? cancelText(alert) : warningText(alert));
+        else if (this.config.texts !== false) {
+          const limit = this.config.textLimit ?? TEXT_LIMIT;
+          textId = await sender.sendText(cancel ? cancelText(alert, limit) : warningText(alert, limit));
+        }
       } catch (e) {
         log(`text not sent, will retry: ${alert.event} (${alert.id}): ${e.message}`);
         continue;

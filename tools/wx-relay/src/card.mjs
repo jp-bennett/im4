@@ -31,7 +31,7 @@ export const colourOf = (dbz, levels) => {
 export const ATTEMPTS = [
   { detail: 'full', levels: LEVELS, sizes: [48, 40, 32] },
   { detail: 'no light rain', levels: LEVELS.filter(([t]) => t >= 30), sizes: [40, 32] },
-  { detail: 'heavy cores only', levels: LEVELS.filter(([t]) => t >= 45), sizes: [32, 24] },
+  { detail: 'heavy cores only', levels: LEVELS.filter(([t]) => t >= 45), sizes: [32, 24, 16] },
 ];
 
 /** Canvas sizes for an outline card, finest first. */
@@ -56,8 +56,8 @@ export function chooseArea(polygon, { margin = 0.35, minWidth = 0.45 } = {}) {
  * (PacketMedia), area, edges, cells, document }, on the finest canvas whose
  * packet fits.
  */
-export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, aead = true }) {
-  const limit = payloadLimit({ reply: true, aead }); // a reply to the warning's text
+export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, security = 'any' }) {
+  const limit = payloadLimit({ reply: true, security }); // a reply to the warning's text
   for (const cells of sizes) {
     const points = [];
     for (const [lat, lon] of alert.polygon) {
@@ -82,8 +82,8 @@ export function buildOutlineCard({ Im4, alert, area, sizes = OUTLINE_SIZES, aead
  * outline: sent as a reply to the warning's text when it expires or is
  * cancelled, so it replaces the outline and the client's map clears.
  */
-export function buildClearedOutlineCard({ Im4, alert, area, aead = true }) {
-  const limit = payloadLimit({ reply: true, aead });
+export function buildClearedOutlineCard({ Im4, alert, area, security = 'any' }) {
+  const limit = payloadLimit({ reply: true, security });
   const card = cardOf({ Im4, area, cells: 16, limit, palette: [0x000], figures: [] }); // im4 needs one colour; no figure uses it
   if (!card) throw new Error('cleared outline card does not fit in one packet');
   return { kind: 'outline', cleared: true, ...card };
@@ -123,8 +123,8 @@ function outlinePaths(Im4, alerts, area, cells) {
  * With radarFor null, the card has the outlines alone, or nothing at all: a
  * card that clears the last one.
  */
-export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attempts = ATTEMPTS, aead = true }) {
-  const limit = payloadLimit({ reply: false, aead });
+export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attempts = ATTEMPTS, security = 'any' }) {
+  const limit = payloadLimit({ reply: false, security });
   if (!radarFor) attempts = [{ detail: 'no radar', levels: null, sizes: [48, 40, 32, 24] }];
   const radar = new Map(); // cells -> dBZ
   for (const { detail, levels, sizes } of attempts) {

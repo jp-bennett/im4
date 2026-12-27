@@ -280,3 +280,18 @@ test('cards-only mode sends no outline clears: the radar card carries the outlin
   h.state.now = minutes(46); await h.relay.tick();
   assert.equal(h.sent.filter((e) => e.cleared || e.outline).length, 0);
 });
+
+test('texts fit the channel: on a signed channel a long warning text is shortened to 166 bytes, attribution kept', () => {
+  const long = warning('A', { headline: 'Tornado Warning issued December 22 at 5:17PM CST until December 22 at 5:45PM CST by NWS Norman OK', areaDesc: 'Caddo, OK; Comanche, OK; Cotton, OK; Grady, OK; Kiowa, OK' });
+  assert.ok(Buffer.byteLength(warningText(long)) > 166);
+  const t = warningText(long, 166);
+  assert.ok(Buffer.byteLength(t) <= 166);
+  assert.match(t, /…\. NWS via mesh relay, unofficial\.$/);
+});
+
+test('the relay sends texts within its configured text limit', async () => {
+  const h = harness({ alerts: [warning('A', { headline: 'Tornado Warning issued December 22 at 5:17PM CST until December 22 at 5:45PM CST by NWS Norman OK', areaDesc: 'Caddo, OK; Comanche, OK; Cotton, OK; Grady, OK; Kiowa, OK' })] });
+  h.relay.config.textLimit = 166;
+  await h.relay.tick();
+  assert.ok(Buffer.byteLength(h.sent[0].text) <= 166);
+});

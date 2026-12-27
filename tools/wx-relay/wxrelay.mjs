@@ -8,9 +8,10 @@ import { dirname } from 'node:path';
 import { fetchAlerts, testAlert } from './src/nws.mjs';
 import { radarStatus, fetchReflectivity } from './src/radar.mjs';
 import { chooseArea, buildOutlineCard, buildClearedOutlineCard, buildRadarCard } from './src/card.mjs';
-import { Relay } from './src/relay.mjs';
+import { Relay, TEXT_LIMIT } from './src/relay.mjs';
 import { DryRunSender, MeshtasticSender } from './src/senders.mjs';
 import { Im4 } from './src/im4.mjs';
+import { payloadLimit, SECURITY } from './src/packet.mjs';
 
 const DEFAULT_EVENTS = ['Tornado Warning', 'Severe Thunderstorm Warning', 'Flash Flood Warning'];
 const DEFAULT_USER_AGENT = 'wx-relay prototype';
@@ -32,7 +33,8 @@ const { values: cli } = parseArgs({
     state: { type: 'string' },
     'test-alert-at': { type: 'string' },
     once: { type: 'boolean' },
-    'no-aead': { type: 'boolean' },
+    security: { type: 'string' },
+    'no-aead': { type: 'boolean' }, // older name for --security plain
   },
 });
 
@@ -54,11 +56,15 @@ const o = {
   state: cli.state ?? file.state,
   testAlertAt: cli['test-alert-at'] ?? file.testAlertAt,
   texts: file.texts ?? true, // false: cards only, no text messages
-  // Leave room for AEAD channel encryption unless told the channel has none.
-  aead: cli['no-aead'] ? false : (file.aead ?? true),
+  // Packets fit any channel, signed ones too, unless told what the channel is.
+  security: cli.security ?? (cli['no-aead'] ? 'plain' : undefined) ?? file.security ?? (file.aead === false ? 'plain' : 'any'),
   once: cli.once ?? false,
 };
 
+if (!SECURITY.includes(o.security)) {
+  console.error(`--security must be one of ${SECURITY.join(', ')}`);
+  process.exit(2);
+}
 if (!o.zones.length && !o.testAlertAt) {
   console.error('usage: wxrelay.mjs --zone OKC031 [--zone ...] (--dry-run DIR | --port DEV | --host HOST) [options], or --config FILE');
   process.exit(2);
@@ -83,11 +89,11 @@ const relay = new Relay(
     fetchAlerts: () => (o.zones.length ? fetchAlerts({ zones: o.zones, userAgent: o.userAgent }) : Promise.resolve([])),
     radarStatus: () => radarStatus({ userAgent: o.userAgent }),
     makeOutline: (alert, { cleared = false } = {}) =>
-      (cleared ? buildClearedOutlineCard : buildOutlineCard)({ Im4, alert, area: chooseArea(alert.polygon), aead: o.aead }),
+      (cleared ? buildClearedOutlineCard : buildOutlineCard)({ Im4, alert, area: chooseArea(alert.polygon), security: o.security }),
     makeRadar: (alerts, status, { outlines = false, area } = {}) =>
       buildRadarCard({
         Im4,
-        aead: o.aead,
+        security: o.security,
         // A smaller margin than an outline's: the area already spans every warning.
         area: area ?? chooseArea(alerts.flatMap((a) => a.polygon), { margin: 0.15 }),
         outlines: outlines ? alerts : [],
@@ -102,6 +108,7 @@ const relay = new Relay(
     radarEvery: o.radarEvery,
     maxRadarAge: o.maxRadarAge,
     texts: o.texts,
+    textLimit: Math.min(TEXT_LIMIT, payloadLimit({ security: o.security })),
   },
 );
 

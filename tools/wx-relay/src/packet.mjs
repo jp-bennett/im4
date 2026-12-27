@@ -5,15 +5,28 @@
 export const PORTNUM = 80; // PACKET_MEDIA_APP
 
 // The firmware refuses a packet (TOO_LARGE, Router.cpp) whose encoded Data
-// and 16-byte header exceed the 255-byte LoRa frame, and keeps 12 more
-// bytes on channels with AEAD encryption. Data holds portnum (2 bytes), the
-// payload (tag, length, bytes), bitfield (2 bytes, always set by the
-// firmware) and, for a reply, reply_id (5 bytes).
-const LORA_FRAME = 255, HEADER = 16, AEAD_OVERHEAD = 12;
+// and 16-byte header exceed the 255-byte LoRa frame. Data holds portnum (2
+// bytes), the payload (tag, length, bytes), bitfield (2 bytes, always set by
+// the firmware) and, for a reply, reply_id (5 bytes). A channel adds one of:
+// - AEAD encryption: a 12-byte tag. Such a channel is never signed.
+// - Signing: on a channel without AEAD, unless the node's packet signature
+//   policy is Compatible, the firmware adds a 64-byte XEdDSA signature (66
+//   bytes in Data) to every broadcast that still fits. One that does not fit
+//   goes out unsigned, and nodes in Strict mode drop it.
+const LORA_FRAME = 255, HEADER = 16;
+const OVERHEAD = { any: 66, signed: 66, aead: 12, plain: 0 };
 
-/** The largest payload that fits one packet. */
-export function payloadLimit({ reply = false, aead = true } = {}) {
-  const budget = LORA_FRAME - HEADER - (aead ? AEAD_OVERHEAD : 0) - 2 - 2 - (reply ? 5 : 0);
+/** Channel security settings: 'any' fits every channel, signed ones too. */
+export const SECURITY = ['any', 'aead', 'plain'];
+
+/**
+ * The largest payload that fits one packet, and fits signed where the
+ * channel signs. security: 'any' (default), 'aead' or 'plain' (no AEAD, and
+ * the node never signs).
+ */
+export function payloadLimit({ reply = false, security = 'any' } = {}) {
+  if (!(security in OVERHEAD)) throw new Error(`unknown channel security ${security}`);
+  const budget = LORA_FRAME - HEADER - OVERHEAD[security] - 2 - 2 - (reply ? 5 : 0);
   let n = budget - 2;
   while (n + 1 + varint(n).length > budget) n--;
   return n;
