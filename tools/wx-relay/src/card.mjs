@@ -1,7 +1,7 @@
 // The im4 radar card: reflectivity in radar colours and the warning outline,
 // on a square canvas pinned to a map area.
 import { mx, my, lonOf, latOf } from './mercator.mjs';
-import { encodePacketMedia, payloadLimit } from './packet.mjs';
+import { encodePacketMedia, payloadLimit, PORTNUM } from './packet.mjs';
 
 // Radar colours (dBZ threshold, 0xRGB in the rgb4096 profile).
 export const LEVELS = [[20, 0x0d0], [30, 0x080], [40, 0xfe0], [45, 0xf80], [50, 0xd00], [60, 0xd0d]];
@@ -123,7 +123,7 @@ function outlinePaths(Im4, alerts, area, cells) {
  * With radarFor null, the card has the outlines alone, or nothing at all: a
  * card that clears the last one.
  */
-export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attempts = ATTEMPTS, security = 'any' }) {
+export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attempts = ATTEMPTS, security = 'any', wrap = asPacketMedia }) {
   const limit = payloadLimit({ reply: false, security });
   if (!radarFor) attempts = [{ detail: 'no radar', levels: null, sizes: [48, 40, 32, 24] }];
   const radar = new Map(); // cells -> dBZ
@@ -138,7 +138,7 @@ export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attem
       }
       figures.push(...paths);
       const card = cardOf({
-        Im4, area, cells, limit, figures,
+        Im4, area, cells, limit, figures, wrap,
         palette: palette.length ? palette : [0x000], // im4 needs one; then no figure uses it
       });
       if (card) return { kind: 'radar', ...card, detail };
@@ -147,7 +147,15 @@ export async function buildRadarCard({ Im4, area, radarFor, outlines = [], attem
   throw new Error('radar card does not fit in one packet at any size');
 }
 
-function cardOf({ Im4, area, cells, limit, palette, figures }) {
+// How a card's im4 goes on the air: as PacketMedia on PACKET_MEDIA_APP, or
+// (wx-relay's alerts protocol) as a WeatherAndAlerts MapLayer. Each takes the
+// im4 bytes, the area in 1e-7 degrees and the byte limit, and returns
+// { media, portnum }, throwing when it does not fit.
+function asPacketMedia(im4, area, limit) {
+  return { media: encodePacketMedia({ im4, area }, limit), portnum: PORTNUM };
+}
+
+function cardOf({ Im4, area, cells, limit, palette, figures, wrap = asPacketMedia }) {
   const document = {
     mode: figures.some((f) => f.type === 'raster') ? 'mixed' : 'vector', width: cells, height: cells, profile: 'rgb4096',
     palette, background: null, initialStyle: { stroke: 0, strokeWidth: 1 }, figures,
@@ -156,7 +164,7 @@ function cardOf({ Im4, area, cells, limit, palette, figures }) {
   const areaE7 = { northI: Math.round(area.north * 1e7), westI: Math.round(area.west * 1e7), eastI: Math.round(area.east * 1e7) };
   try {
     const edges = Im4.mapAreaEdges(area, cells, cells);
-    return { bytes, media: encodePacketMedia({ im4: bytes, area: areaE7 }, limit), area, edges, cells, document };
+    return { bytes, ...wrap(bytes, areaE7, limit), area, edges, cells, document };
   } catch {
     return null; // too big for one packet
   }

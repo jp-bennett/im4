@@ -29,6 +29,8 @@
 // - snapshot() and restore() carry this state across restarts, so a restart
 //   does not announce the same warnings again.
 
+import { alertIdOf } from './alerts.mjs';
+
 export const TEXT_LIMIT = 200; // bytes of UTF-8, at most; less on a signed channel (see textLimit)
 
 export function truncateUtf8(text, limit = TEXT_LIMIT) {
@@ -60,24 +62,38 @@ export function cancelText(alert, limit = TEXT_LIMIT) {
 export class Relay {
   /**
    * deps: { fetchAlerts(), radarStatus(), makeOutline(alert),
-   *   makeRadar(alerts, status), sender, now(), log }
-   * config: { events: Set<string>, radarEvery, maxRadarAge, texts, textLimit } (seconds)
+   *   makeRadar(alerts, status, options), makeAlert(alert, options), sender, now(), log }
+   * config: { events: Set<string>, radarEvery, maxRadarAge, texts, textLimit, protocol } (seconds)
+   *
+   * protocol 'media' (the default) sends outline and radar cards as
+   * PacketMedia. 'alerts' sends WeatherAndAlerts (draft, protobufs PR #1245):
+   * a PublicAlert for each new alert, update and cancellation, carrying its
+   * polygon, and radar as a MapLayer; no outline cards. Texts, when on, go
+   * out only for new alerts and cancellations, linked by text_id.
    */
   constructor(deps, config) {
     this.deps = deps;
     this.config = config;
-    this.tracked = new Map(); // alert id -> { alert, textId, outlineSent }
+    this.tracked = new Map(); // alert id -> { alert, textId, outlineSent, alertId, idSource, issued }
+    this.outbox = []; // alerts protocol: { alert, alertId, idSource, issued, cancelled, textId } still to send
     this.clearing = []; // { alert, textId }: outlines still to be cleared
     this.seen = new Map(); // ids already handled (cancellations too) -> expiry, ms
     this.radar = { last: null, key: null, area: null }; // last radar card: Date (null: no radar in it), warning ids, area
+  }
+
+  get alerts() {
+    return this.config.protocol === 'alerts';
   }
 
   /** State to save: plain JSON. */
   snapshot() {
     return {
       seen: [...this.seen],
-      tracked: [...this.tracked.values()].map((t) => ({ alert: t.alert, textId: t.textId, outlineSent: t.outlineSent })),
+      tracked: [...this.tracked.values()].map((t) => ({
+        alert: t.alert, textId: t.textId, outlineSent: t.outlineSent, alertId: t.alertId, idSource: t.idSource, issued: t.issued,
+      })),
       clearing: this.clearing,
+      outbox: this.outbox,
       radar: { last: this.radar.last?.getTime() ?? null, key: this.radar.key, area: this.radar.area },
     };
   }
@@ -87,6 +103,7 @@ export class Relay {
     this.seen = new Map(state?.seen ?? []);
     this.tracked = new Map();
     this.clearing = [...(state?.clearing ?? [])];
+    this.outbox = [...(state?.outbox ?? [])];
     for (const t of state?.tracked ?? []) {
       // Older state files have lastCard instead: a card then carried the outline.
       const outlineSent = t.outlineSent ?? (t.lastCard !== null && t.lastCard !== undefined);
@@ -94,7 +111,7 @@ export class Relay {
         this.#clearOutline({ alert: t.alert, textId: t.textId, outlineSent });
         continue;
       }
-      this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, outlineSent });
+      this.tracked.set(t.alert.id, { alert: t.alert, textId: t.textId, outlineSent, alertId: t.alertId, idSource: t.idSource, issued: t.issued });
     }
     const last = state?.radar?.last ?? null;
     this.radar = { last: last === null ? null : new Date(last), key: state?.radar?.key ?? null, area: state?.radar?.area ?? null };
@@ -139,6 +156,12 @@ export class Relay {
         continue;
       }
       this.seen.set(alert.id, expires);
+      // The alert's id, kept across its updates and cancellation.
+      const earlier = updated ?? alert.references.map((r) => this.tracked.get(r)).find(Boolean);
+      const ids = earlier?.alertId !== undefined
+        ? { alertId: earlier.alertId, idSource: earlier.idSource, issued: earlier.issued }
+        : { ...alertIdOf(alert), issued: Math.floor(new Date(alert.sent).getTime() / 1000) };
+      if (this.alerts) this.outbox.push({ alert, ...ids, cancelled: cancel, textId: updated ? undefined : textId });
       for (const ref of alert.references) {
         if (cancel && this.tracked.has(ref)) this.#clearOutline(this.tracked.get(ref));
         this.tracked.delete(ref);
@@ -148,7 +171,7 @@ export class Relay {
         continue;
       }
       log(`${updated ? 'updated, no text' : alert.messageType === 'Update' ? 'updated' : 'new'}: ${alert.event} until ${alert.expires} (${alert.id})`);
-      this.tracked.set(alert.id, { alert, textId, outlineSent: false });
+      this.tracked.set(alert.id, { alert, textId, outlineSent: false, ...ids });
     }
 
     // Forget handled ids a day after their alerts expired.
@@ -164,11 +187,26 @@ export class Relay {
       }
     }
 
-    // Outlines: once each, as a reply to the warning's text.
+    // Alerts protocol: each new alert, update and cancellation, in order.
+    while (this.outbox.length) {
+      const m = this.outbox[0];
+      try {
+        const card = await this.deps.makeAlert(m.alert, m);
+        await sender.sendMedia(card.media, undefined, card);
+        this.outbox.shift();
+        log(`alert: ${m.cancelled ? 'cancelled' : 'revision'} ${card.fields.revision} of 0x${(m.alertId >>> 0).toString(16).padStart(8, '0')}, ${card.media.length} B (${m.alert.id})`);
+      } catch (e) {
+        log(`alert not sent, will retry: ${m.alert.id}: ${e.message}`);
+        break;
+      }
+    }
+
+    // Outlines: once each, as a reply to the warning's text. Alerts carry
+    // their own polygons in the alerts protocol, so no outline cards there.
     const cardsOnly = this.config.texts === false;
     const mapped = [...this.tracked.values()].filter((t) => t.alert.polygon);
     for (const t of mapped) {
-      if (t.outlineSent || cardsOnly) continue;
+      if (t.outlineSent || cardsOnly || this.alerts) continue;
       try {
         const card = await this.deps.makeOutline(t.alert);
         await sender.sendMedia(card.media, t.textId, card);
@@ -221,14 +259,16 @@ export class Relay {
     } catch (e) {
       log(`radar unavailable, no radar: ${e.message}`);
     }
-    // Without radar, cards-only mode still owes clients the new outlines.
-    if (!status && !(cardsOnly && changed)) return;
+    // Without radar, cards-only mode still owes clients the new outlines;
+    // in the alerts protocol the alerts carry them.
+    const outlines = cardsOnly && !this.alerts;
+    if (!status && !(outlines && changed)) return;
     try {
-      const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status, { outlines: cardsOnly });
+      const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status, { outlines, alertIds: mapped.map((t) => t.alertId) });
       await sender.sendMedia(card.media, undefined, card);
       this.radar = { last: status ? now : null, key, area: card.area };
       const what = [status ? 'radar' : 'no radar', cardsOnly ? `${mapped.length} outline(s)` : `over ${mapped.length} warning(s)`].join(', ');
-      log(`radar card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, ${what}, im4 ${card.bytes.length} B, PacketMedia ${card.media.length} B${status ? `, radar ${Math.round((now - status.generated) / 1000)} s old` : ''}`);
+      log(`radar card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, ${what}, im4 ${card.bytes.length} B, ${this.alerts ? 'MapLayer' : 'PacketMedia'} ${card.media.length} B${status ? `, radar ${Math.round((now - status.generated) / 1000)} s old` : ''}`);
     } catch (e) {
       log(`radar card failed, will retry: ${e.message}`);
     }

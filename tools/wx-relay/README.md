@@ -35,6 +35,7 @@ npm test
 | `--test-alert-at LAT,LON` | | Add a made-up warning there, labelled TEST in everything sent |
 | `--state FILE` | | Keep what was sent here, so a restart does not send it again |
 | `--config FILE` | | Read these settings from a JSON file (`zones`, `events`, `port`, `host`, `channel`, `python`, `userAgent`, `state`, `poll`, `radarEvery`, `maxRadarAge`, `dryRun`, `testAlertAt`, `texts`, `security`); options on the command line win |
+| `--protocol` | `media` | `media`: outline and radar cards as `PacketMedia` (port 80). `alerts`: the draft WeatherAndAlerts protocol (port 14), see below (`"protocol"` in the config file) |
 | `--security` | `any` | What the channel adds to each packet, which sets how big texts and cards may be: `any` fits every channel, `aead` for a channel with AEAD encryption, `plain` for one with neither AEAD nor signing (`--no-aead` is an older name for `plain`) |
 | `--once` | | One check, then exit |
 
@@ -139,6 +140,30 @@ radar colours at 20, 30, 40, 45, 50 and 60. The canvas is 48 × 48 cells, or
 A colour always means the same reflectivity. A picture with no echo is still
 sent, to replace the last one.
 
+## WeatherAndAlerts (draft)
+
+`--protocol alerts` sends the draft `WeatherAndAlerts` message of
+[meshtastic/protobufs#1245](https://github.com/meshtastic/protobufs/pull/1245)
+on its draft portnum, 14 (`WEATHER_AND_ALERTS_APP`). Until that is merged,
+no released firmware or app knows the port: use it only to test clients
+built against the draft.
+
+- Each new warning, update and cancellation is a `PublicAlert`: CAP status,
+  SAME event code, severity, urgency and certainty, issue and expiry time,
+  the polygon at 0.01 degree, SAME county codes and an area description when
+  they fit, and the issuer as `NWS` and the office. A TEST warning has status
+  `TEST`.
+- `alert_id` is derived from the NWS VTEC event (`id_source` `NWS_VTEC`), so
+  every relay of a warning sends the same id; `revision` is the CAP sent
+  time. Alerts without VTEC get an id from the first message the relay saw.
+- No outline cards: the alert carries its polygon. Radar is a `MapLayer`
+  with the alert ids it covers, stale after three radar periods; when no
+  warning is left, an empty layer clears it.
+- Texts, when on, go out only for a new warning and a cancellation, and the
+  alert gives the text's packet id in `text_id`. Updates send no text.
+- Alerts that fail to send are retried in order, also after a restart.
+- Requests for radar (`MapLayerRequest`) are not answered yet.
+
 ## Limits
 
 - Only official NWS products are relayed; nothing is invented or changed,
@@ -152,8 +177,9 @@ sent, to replace the last one.
 
 - `wxrelay.mjs`: command line and polling loop
 - `src/nws.mjs`: NWS alerts; `src/radar.mjs`: radar; `src/card.mjs`: the
-  im4 card; `src/packet.mjs`: `PacketMedia` encoding; `src/relay.mjs`: what
-  to send when; `src/senders.mjs` and `send.py`: dry run and Meshtastic
+  im4 card; `src/packet.mjs`: `PacketMedia` encoding; `src/alerts.mjs`:
+  `WeatherAndAlerts` encoding and alert ids; `src/relay.mjs`: what to send
+  when; `src/senders.mjs` and `send.py`: dry run and Meshtastic
 - `src/im4.mjs`: loads the im4 JavaScript build from `build/im4.js`
 - `deploy/`: Raspberry Pi setup script, systemd unit, example configuration
 - `fakes/`: a stand-in for `send.py` used by the tests
@@ -165,5 +191,11 @@ sent, to replace the last one.
   generated empty card that clears the map. Recorded just before updates
   stopped sending texts and before the AEAD size limit, so some radar cards
   are up to 230 bytes.
+- `samples/alerts-test-sequence/`: what `--protocol alerts` sends through
+  a scripted TEST sequence (a tornado warning, its update, a second warning,
+  the first one's cancellation, then the last one expiring), with synthetic
+  radar; `make.mjs` regenerates it. Every alert has status `TEST`.
 - `test/`: `node --test`; `make_fixtures.py` writes `fixtures.json` from the
-  generated protobuf code and Pillow
+  generated protobuf code and Pillow, and `make_alert_fixtures.py` writes
+  `alert_fixtures.json` from code generated from the draft
+  `weather_and_alerts.proto`
