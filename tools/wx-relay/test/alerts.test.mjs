@@ -64,17 +64,27 @@ test('test alerts are marked TEST, whatever their event', () => {
   assert.equal(fields.status, STATUS.Test);
 });
 
-test('to fit, the area description goes first, then the region codes when there is a polygon', () => {
+test('to fit, the region codes go first when there is a polygon, then the area description', () => {
   const big = nws({ areaDesc: 'x'.repeat(60), sameCodes: Array.from({ length: 12 }, (_, i) => `0400${String(i).padStart(2, '0')}`) });
   const base = { alertId: 1, idSource: 1, issued: 0 };
-  const roomy = publicAlertFor(big, { ...base, limit: 1000 }).fields;
-  assert.ok(roomy.areaDescription && roomy.regionCodes.length === 12);
-  const tight = publicAlertFor(big, { ...base, limit: 200 }).fields; // 236 B with everything, 173 without the description
-  assert.equal(tight.areaDescription, '');
-  assert.equal(tight.regionCodes.length, 12);
-  const tighter = publicAlertFor(big, { ...base, limit: 166 }).fields; // 70 B without the codes
-  assert.deepEqual(tighter.regionCodes, []);
+  const roomy = publicAlertFor(big, { ...base, limit: 1000 });
+  assert.ok(roomy.fields.areaDescription && roomy.fields.regionCodes.length === 12);
+  const sizes = { all: roomy.bytes.length };
+  const noCodes = publicAlertFor(big, { ...base, limit: sizes.all - 1 });
+  assert.deepEqual(noCodes.fields.regionCodes, []);
+  assert.ok(noCodes.fields.areaDescription); // kept while the codes alone make room
+  const neither = publicAlertFor(big, { ...base, limit: noCodes.bytes.length - 1 }).fields;
+  assert.equal(neither.areaDescription, '');
   assert.throws(() => publicAlertFor(big, { ...base, limit: 60 }), /does not fit/);
+});
+
+test('without a polygon the region codes stay, since they are the area', () => {
+  const zones = nws({ polygon: null, areaDesc: 'x'.repeat(60), sameCodes: ['040031', '040033'] });
+  const base = { alertId: 1, idSource: 1, issued: 0 };
+  const all = publicAlertFor(zones, { ...base, limit: 1000 }).bytes.length;
+  const tight = publicAlertFor(zones, { ...base, limit: all - 1 }).fields;
+  assert.deepEqual(tight.regionCodes, ['040031', '040033']);
+  assert.equal(tight.areaDescription, '');
 });
 
 test('a cancellation carries no area', () => {
@@ -118,16 +128,22 @@ test('an alert carries its hazards and text, in English', () => {
   assert.ok(bytes.length <= 232);
 });
 
-test('to fit, the text is shortened first, then dropped, before the area description goes', () => {
-  const a = nws({ areaDesc: 'Comanche, OK', instruction: 'For your protection move to an interior room on the lowest floor of a building.' });
+test('the instruction text outlasts the region codes and area description', () => {
+  // As in the replayed tornado-observed update of April 30, 2024.
+  const a = nws({ areaDesc: 'Comanche, OK; Caddo, OK', sameCodes: ['040031', '040015', '040051'], instruction: 'TAKE COVER NOW! Move to a basement or an interior room on the lowest floor of a sturdy building.' });
   const base = { alertId: 1, idSource: 1, issued: 0 };
-  const whole = publicAlertFor(a, { ...base, limit: 1000 });
-  const full = whole.bytes.length;
-  const shortened = publicAlertFor(a, { ...base, limit: full - 20 }).fields;
-  assert.ok(shortened.text.endsWith('…') && shortened.areaDescription === 'Comanche, OK');
-  const noText = publicAlertFor(a, { ...base, limit: full - 70 }).fields;
+  const full = publicAlertFor(a, { ...base, limit: 1000 }).bytes.length;
+  let limit = full;
+  let f;
+  do { f = publicAlertFor(a, { ...base, limit: --limit }).fields; } while (f.areaDescription);
+  assert.deepEqual(f.regionCodes, []); // codes went before the description
+  assert.match(f.text, /^TAKE COVER NOW!/); // and both before the text
+  const shortened = publicAlertFor(a, { ...base, limit: limit - 30 }).fields;
+  assert.equal(shortened.text, 'TAKE COVER NOW!'); // whole sentences first
+  // With room only for the alert without any text, the text goes last.
+  const bare = publicAlertFor({ ...a, instruction: '', areaDesc: '', sameCodes: [] }, { ...base, limit: 1000 }).bytes.length;
+  const noText = publicAlertFor(a, { ...base, limit: bare }).fields;
   assert.equal(noText.text, '');
-  assert.equal(noText.areaDescription, 'Comanche, OK');
 });
 
 test('a cancellation carries no hazards or text', () => {

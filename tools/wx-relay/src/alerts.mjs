@@ -120,8 +120,9 @@ const seconds = (iso) => Math.floor(new Date(iso).getTime() / 1000);
 
 /**
  * The PublicAlert for an NWS alert, within limit bytes. Optional fields give
- * way in order: the text is shortened, then dropped; then the area
- * description; then the region codes when there is a polygon. alertId and
+ * way in the order the draft proto asks: the region codes when there is a
+ * polygon (it already gives the area), then the area description, then the
+ * text, shortened by whole sentences and then dropped. alertId and
  * idSource come from alertIdOf; revision is the CAP sent time; issued is the
  * time of the first message of the alert.
  */
@@ -147,22 +148,22 @@ export function publicAlertFor(alert, { alertId, idSource, issued, cancelled = f
       text: leadingSentences(alert.instruction, TEXT_MAX),
     });
   }
-  const tries = [
-    fields,
-    { ...fields, areaDescription: '' },
-    ...(fields.polygon ? [{ ...fields, areaDescription: '', regionScheme: '', regionCodes: [] }] : []),
-  ];
+  const noCodes = fields.polygon ? { regionScheme: '', regionCodes: [] } : {};
+  const tries = [fields, { ...fields, ...noCodes }];
   for (const f of tries) {
-    const fitted = fitText(f, limit);
-    if (fitted) return fitted;
+    const bytes = encodePublicAlert(withLanguage(f));
+    if (bytes.length <= limit) return { bytes, fields: withLanguage(f) };
   }
+  const fitted = fitText({ ...fields, ...noCodes, areaDescription: '' }, limit);
+  if (fitted) return fitted;
   throw new Error(`alert does not fit ${limit} bytes`);
 }
 
 // The fields with their text shortened, or dropped, until the alert fits:
 // { bytes, fields }, or null if it does not fit even without text.
+const withLanguage = (f) => ({ ...f, language: f.text || f.areaDescription || f.eventText ? 'en' : '' });
+
 function fitText(fields, limit) {
-  const withLanguage = (f) => ({ ...f, language: f.text || f.areaDescription || f.eventText ? 'en' : '' });
   const full = withLanguage(fields);
   let bytes = encodePublicAlert(full);
   if (bytes.length <= limit) return { bytes, fields: full };
