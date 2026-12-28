@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { encodePublicAlert, encodeMapLayer, vtecKey, alertIdOf, publicAlertFor, ID_SOURCE, STATUS } from '../src/alerts.mjs';
+import { encodePublicAlert, encodeMapLayer, vtecKey, alertIdOf, publicAlertFor, leadingSentences, ID_SOURCE, STATUS, TORNADO, DAMAGE } from '../src/alerts.mjs';
+import { hazardsOf } from '../src/nws.mjs';
 import { payloadLimit } from '../src/packet.mjs';
 
 // Expected bytes come from the protobuf code generated from the draft
@@ -80,4 +81,65 @@ test('a cancellation carries no area', () => {
   const { fields } = publicAlertFor(nws(), { alertId: 1, idSource: 1, issued: 0, cancelled: true, limit: 166 });
   assert.equal(fields.cancelled, true);
   assert.equal(fields.polygon, undefined);
+});
+
+test('NWS hazard tags become numbers in metric units and enum values', () => {
+  // Values in the forms NWS sent in December 2026.
+  assert.deepEqual(hazardsOf({ maxWindGust: ['60 MPH'], maxHailSize: ['1.00'], tornadoDetection: ['RADAR INDICATED'] }),
+    { maxWindGustKmh: 97, maxHailSizeMm: 25, tornadoDetection: 'RADAR INDICATED', damageThreat: '' });
+  assert.equal(hazardsOf({ maxHailSize: ['Up to .75'] }).maxHailSizeMm, 19);
+  assert.equal(hazardsOf({ maxHailSize: ['0.00'] }).maxHailSizeMm, 0);
+  assert.equal(hazardsOf({ maxWindGust: ['35 KTS'] }).maxWindGustKmh, 65);
+  // The highest damage threat across hazards counts.
+  assert.equal(hazardsOf({ flashFloodDamageThreat: ['CONSIDERABLE'], tornadoDamageThreat: ['CATASTROPHIC'] }).damageThreat, 'CATASTROPHIC');
+  assert.deepEqual(hazardsOf({}), { maxWindGustKmh: 0, maxHailSizeMm: 0, tornadoDetection: '', damageThreat: '' });
+});
+
+test('the text is the instruction\'s leading sentences, up to the field\'s limit', () => {
+  assert.equal(leadingSentences('Move to higher ground now! Act quickly to protect your life.', 160), 'Move to higher ground now! Act quickly to protect your life.');
+  assert.equal(leadingSentences('Move to higher ground now! Act quickly to protect your life.', 40), 'Move to higher ground now!');
+  const long = leadingSentences('x'.repeat(300) + '. Next.', 160);
+  assert.ok(Buffer.byteLength(long) <= 160 && long.endsWith('…'));
+  assert.equal(leadingSentences('', 160), '');
+});
+
+test('an alert carries its hazards and text, in English', () => {
+  const a = nws({
+    hazards: { maxWindGustKmh: 97, maxHailSizeMm: 25, tornadoDetection: 'RADAR INDICATED', damageThreat: 'CONSIDERABLE' },
+    instruction: 'For your protection move to an interior room on the lowest floor of a building. Large hail and damaging winds are imminent.',
+    sameCodes: [], areaDesc: '',
+  });
+  const { fields, bytes } = publicAlertFor(a, { alertId: 1, idSource: 1, issued: 0, limit: 232 });
+  assert.equal(fields.maxWindGustKmh, 97);
+  assert.equal(fields.tornadoDetection, TORNADO['RADAR INDICATED']);
+  assert.equal(fields.damageThreat, DAMAGE.CONSIDERABLE);
+  assert.match(fields.text, /^For your protection move to an interior room/);
+  assert.equal(fields.language, 'en');
+  assert.ok(bytes.length <= 232);
+});
+
+test('to fit, the text is shortened first, then dropped, before the area description goes', () => {
+  const a = nws({ areaDesc: 'Comanche, OK', instruction: 'For your protection move to an interior room on the lowest floor of a building.' });
+  const base = { alertId: 1, idSource: 1, issued: 0 };
+  const whole = publicAlertFor(a, { ...base, limit: 1000 });
+  const full = whole.bytes.length;
+  const shortened = publicAlertFor(a, { ...base, limit: full - 20 }).fields;
+  assert.ok(shortened.text.endsWith('…') && shortened.areaDescription === 'Comanche, OK');
+  const noText = publicAlertFor(a, { ...base, limit: full - 70 }).fields;
+  assert.equal(noText.text, '');
+  assert.equal(noText.areaDescription, 'Comanche, OK');
+});
+
+test('a cancellation carries no hazards or text', () => {
+  const a = nws({ hazards: { maxWindGustKmh: 97 }, instruction: 'Take cover.' });
+  const { fields } = publicAlertFor(a, { alertId: 1, idSource: 1, issued: 0, cancelled: true, limit: 166 });
+  assert.equal(fields.maxWindGustKmh, undefined);
+  assert.equal(fields.text, undefined);
+});
+
+test('a shortened text keeps whole sentences when it can', () => {
+  const a = nws({ sameCodes: [], areaDesc: '', instruction: 'TAKE COVER NOW! Move to a basement or an interior room on the lowest floor of a sturdy building.' });
+  const base = { alertId: 1, idSource: 1, issued: 0 };
+  const full = publicAlertFor(a, { ...base, limit: 1000 }).bytes.length;
+  assert.equal(publicAlertFor(a, { ...base, limit: full - 30 }).fields.text, 'TAKE COVER NOW!');
 });

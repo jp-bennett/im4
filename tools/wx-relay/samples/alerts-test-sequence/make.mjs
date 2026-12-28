@@ -14,14 +14,18 @@ const at = (m) => new Date(T0.getTime() + m * 60000);
 const base = (id, extra) => ({
   id, event: 'Tornado Warning', headline: 'TEST Tornado Warning - TEST, NOT A REAL WARNING', areaDesc: 'TEST Comanche, OK',
   messageType: 'Alert', references: [], test: true, status: 'Test', severity: 'Extreme', urgency: 'Immediate', certainty: 'Observed',
-  sameEvent: 'TOR', sameCodes: ['040031'], ugc: ['OKC031'], source: 'TEST', ...extra,
+  sameEvent: 'TOR', sameCodes: ['040031'], ugc: ['OKC031'], source: 'TEST', language: 'en',
+  hazards: { maxWindGustKmh: 0, maxHailSizeMm: 0, tornadoDetection: 'OBSERVED', damageThreat: 'CONSIDERABLE' },
+  instruction: 'TEST. TAKE COVER NOW! Move to a basement or an interior room on the lowest floor of a sturdy building.', ...extra,
 });
 const A1 = base('TEST-A1', { sent: at(0).toISOString(), expires: at(45).toISOString(), vtec: '/T.NEW.KOUN.TO.W.0901.261222T2300Z-261222T2345Z/',
   polygon: [[34.52, -98.62], [34.70, -98.52], [34.68, -98.30], [34.50, -98.40]] });
 const A2 = base('TEST-A2', { messageType: 'Update', references: ['TEST-A1'], sent: at(10).toISOString(), expires: at(45).toISOString(),
   vtec: '/T.CON.KOUN.TO.W.0901.000000T0000Z-261222T2345Z/', polygon: [[34.55, -98.50], [34.73, -98.40], [34.71, -98.18], [34.53, -98.28]] });
 const B1 = base('TEST-B1', { event: 'Severe Thunderstorm Warning', headline: 'TEST Severe Thunderstorm Warning - TEST, NOT A REAL WARNING', sameEvent: 'SVR',
-  severity: 'Severe', sent: at(12).toISOString(), expires: at(40).toISOString(), vtec: '/T.NEW.KOUN.SV.W.0902.261222T2312Z-261222T2340Z/',
+  severity: 'Severe', sent: at(12).toISOString(),
+  hazards: { maxWindGustKmh: 97, maxHailSizeMm: 25, tornadoDetection: 'RADAR INDICATED', damageThreat: '' },
+  instruction: 'TEST. For your protection move to an interior room on the lowest floor of a building.', expires: at(40).toISOString(), vtec: '/T.NEW.KOUN.SV.W.0902.261222T2312Z-261222T2340Z/',
   sameCodes: ['040031', '040033'], ugc: ['OKC031', 'OKC033'], areaDesc: 'TEST Comanche; Cotton, OK',
   polygon: [[34.30, -98.55], [34.42, -98.45], [34.36, -98.25], [34.22, -98.35]] });
 const A3 = base('TEST-A3', { messageType: 'Cancel', references: ['TEST-A2'], sent: at(20).toISOString(), expires: at(45).toISOString(),

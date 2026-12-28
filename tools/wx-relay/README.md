@@ -153,6 +153,13 @@ built against the draft.
   the polygon at 0.01 degree, SAME county codes and an area description when
   they fit, and the issuer as `NWS` and the office. A TEST warning has status
   `TEST`.
+- Hazards from NWS's tags: the strongest wind gust (km/h) and largest hail
+  (mm), how a tornado is known (possible, radar indicated, observed), and
+  the highest damage threat. No headline: clients build it from the fields.
+- `text`: the leading sentences of the NWS instructions, up to 160 bytes
+  ("Move to higher ground now!"). When the alert does not fit, the text
+  loses sentences first, then is dropped, before the area description and
+  county codes.
 - `alert_id` is derived from the NWS VTEC event (`id_source` `NWS_VTEC`), so
   every relay of a warning sends the same id; `revision` is the CAP sent
   time. Alerts without VTEC get an id from the first message the relay saw.

@@ -37,6 +37,29 @@ export function normalise(feature) {
     ugc: p.geocode?.UGC ?? [],
     vtec: p.parameters?.VTEC?.[0] ?? null,
     source: sourceName(p),
+    hazards: hazardsOf(p.parameters ?? {}),
+    instruction: (p.instruction ?? '').replace(/\s+/g, ' ').trim(),
+    language: 'en',
+  };
+}
+
+// NWS hazard tags, as numbers and words: maxWindGust "60 MPH", maxHailSize
+// "1.00" or "Up to .75" (inches; "0.00" means none), tornadoDetection
+// "POSSIBLE", "RADAR INDICATED" or "OBSERVED", and damage threat tags per
+// hazard, of which the highest counts.
+export function hazardsOf(parameters) {
+  const first = (k) => parameters[k]?.[0] ?? '';
+  const wind = first('maxWindGust').match(/([\d.]+)\s*(MPH|KTS|KT)/i);
+  const kmh = wind ? Number(wind[1]) * (/^K/i.test(wind[2]) ? 1.852 : 1.609344) : 0;
+  const hail = Number(first('maxHailSize').match(/[\d]*\.?\d+/)?.[0] ?? 0);
+  const threats = ['thunderstormDamageThreat', 'tornadoDamageThreat', 'flashFloodDamageThreat'].map(first);
+  const rank = ['CONSIDERABLE', 'DESTRUCTIVE', 'CATASTROPHIC'];
+  const damage = threats.reduce((best, t) => (rank.indexOf(t.toUpperCase()) > rank.indexOf(best) ? t.toUpperCase() : best), '');
+  return {
+    maxWindGustKmh: Math.round(kmh),
+    maxHailSizeMm: Math.round(hail * 25.4),
+    tornadoDetection: first('tornadoDetection').toUpperCase(),
+    damageThreat: damage,
   };
 }
 

@@ -52,6 +52,17 @@ cases.append(("southern hemisphere, full precision, approximate", south, pb.Weat
     alert_id=7, revision=1, status=1, event_code="Bushfire", event_scheme="AU-EW", event_text="Bush Fire",
     issued=south["issued"], area_source=2, decimals=7, lat=lat, lon=lon))))
 
+hazards = dict(alertId=0x95AEF61C, revision=1798388400, status=1, eventCode="SVR", eventScheme="SAME", severity=2,
+               issued=1798387200, expiresAfter=2700, areaSource=1, decimals=2,
+               polygon=[[34.3, -98.55], [34.42, -98.45], [34.36, -98.25]], language="en", source="NWS OUN",
+               maxWindGustKmh=97, maxHailSizeMm=25, tornadoDetection=2, damageThreat=1,
+               text="For your protection move to an interior room on the lowest floor of a building.")
+lat, lon = deltas(hazards["polygon"], 2)
+cases.append(("hazards and text", hazards, pb.WeatherAndAlerts(alert=A(
+    alert_id=hazards["alertId"], revision=hazards["revision"], status=1, event_code="SVR", event_scheme="SAME", severity=2,
+    issued=hazards["issued"], expires_after=2700, area_source=1, decimals=2, lat=lat, lon=lon, language="en", source="NWS OUN",
+    max_wind_gust_kmh=97, max_hail_size_mm=25, tornado_detection=2, damage_threat=1, text=hazards["text"]))))
+
 layers = []
 radar = dict(observed=1798388100, staleAfter=1800, alertIds=[0xDC4AA5DB, 0x00000001],
              area={"northI": 349500000, "westI": -988500000, "eastI": -979500000}, im4=list(range(120)), source="NEXRAD")

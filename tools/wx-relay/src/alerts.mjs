@@ -12,6 +12,9 @@ export const URGENCY = { Immediate: 1, Expected: 2, Future: 3, Past: 4 };
 export const CERTAINTY = { Observed: 1, Likely: 2, Possible: 3, Unlikely: 4 };
 export const AREA = { none: 0, official: 1, approximate: 2 };
 export const ID_SOURCE = { sender: 0, vtec: 1 };
+export const TORNADO = { POSSIBLE: 1, 'RADAR INDICATED': 2, OBSERVED: 3 };
+export const DAMAGE = { CONSIDERABLE: 1, DESTRUCTIVE: 2, CATASTROPHIC: 3 };
+export const TEXT_MAX = 160; // PublicAlert.text max_size in the draft's nanopb options
 
 // --- protobuf writing ------------------------------------------------------
 
@@ -71,7 +74,9 @@ export function encodePublicAlert(a) {
     .uint(11, lat.length ? a.decimals : 0).packedSint(12, lat).packedSint(13, lon)
     .string(14, a.regionScheme).strings(15, a.regionCodes).string(16, a.areaDescription)
     .string(17, a.eventText).string(18, a.language).uint(19, a.urgency).uint(20, a.certainty)
-    .string(21, a.source).fixed(22, a.textId).uint(23, a.idSource);
+    .string(21, a.source).fixed(22, a.textId).uint(23, a.idSource)
+    .uint(24, a.maxWindGustKmh).uint(25, a.maxHailSizeMm).uint(26, a.tornadoDetection).uint(27, a.damageThreat)
+    .string(28, a.text);
   return Uint8Array.from(new Writer().message(1, w).out);
 }
 
@@ -114,10 +119,11 @@ export function alertIdOf(alert, lineageId = alert.id) {
 const seconds = (iso) => Math.floor(new Date(iso).getTime() / 1000);
 
 /**
- * The PublicAlert for an NWS alert, within limit bytes: optional fields are
- * dropped, area description first, then the region codes when there is a
- * polygon. alertId and idSource come from alertIdOf; revision is the CAP sent
- * time; issued is the time of the first message of the alert.
+ * The PublicAlert for an NWS alert, within limit bytes. Optional fields give
+ * way in order: the text is shortened, then dropped; then the area
+ * description; then the region codes when there is a polygon. alertId and
+ * idSource come from alertIdOf; revision is the CAP sent time; issued is the
+ * time of the first message of the alert.
  */
 export function publicAlertFor(alert, { alertId, idSource, issued, cancelled = false, textId, limit }) {
   const fields = {
@@ -134,6 +140,11 @@ export function publicAlertFor(alert, { alertId, idSource, issued, cancelled = f
       regionScheme: alert.sameCodes?.length ? 'SAME' : '', regionCodes: alert.sameCodes,
       areaDescription: shorten(alert.areaDesc, 64),
       eventText: alert.sameEvent ? '' : alert.event,
+      maxWindGustKmh: alert.hazards?.maxWindGustKmh ?? 0,
+      maxHailSizeMm: alert.hazards?.maxHailSizeMm ?? 0,
+      tornadoDetection: TORNADO[alert.hazards?.tornadoDetection] ?? 0,
+      damageThreat: DAMAGE[alert.hazards?.damageThreat] ?? 0,
+      text: leadingSentences(alert.instruction, TEXT_MAX),
     });
   }
   const tries = [
@@ -142,10 +153,49 @@ export function publicAlertFor(alert, { alertId, idSource, issued, cancelled = f
     ...(fields.polygon ? [{ ...fields, areaDescription: '', regionScheme: '', regionCodes: [] }] : []),
   ];
   for (const f of tries) {
-    const bytes = encodePublicAlert(f);
-    if (bytes.length <= limit) return { bytes, fields: f };
+    const fitted = fitText(f, limit);
+    if (fitted) return fitted;
   }
   throw new Error(`alert does not fit ${limit} bytes`);
+}
+
+// The fields with their text shortened, or dropped, until the alert fits:
+// { bytes, fields }, or null if it does not fit even without text.
+function fitText(fields, limit) {
+  const withLanguage = (f) => ({ ...f, language: f.text || f.areaDescription || f.eventText ? 'en' : '' });
+  const full = withLanguage(fields);
+  let bytes = encodePublicAlert(full);
+  if (bytes.length <= limit) return { bytes, fields: full };
+  // Shorten to fewer whole sentences, or a cut first sentence of at least
+  // MIN_TEXT bytes, until it fits.
+  let max = Buffer.byteLength(fields.text ?? '');
+  while (max > 0) {
+    max -= Math.max(1, bytes.length - limit);
+    const text = leadingSentences(fields.text, max);
+    if (!text || (text.endsWith('…') && Buffer.byteLength(text) < MIN_TEXT)) break;
+    const f = withLanguage({ ...fields, text });
+    bytes = encodePublicAlert(f);
+    if (bytes.length <= limit) return { bytes, fields: f };
+  }
+  const f = withLanguage({ ...fields, text: '' });
+  bytes = encodePublicAlert(f);
+  return bytes.length <= limit ? { bytes, fields: f } : null;
+}
+
+const MIN_TEXT = 24; // a sentence cut shorter than this says too little to keep
+
+// Whole sentences from the start of text, up to max bytes; a first sentence
+// longer than that is shortened with an ellipsis.
+export function leadingSentences(text, max) {
+  if (!text) return '';
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  let out = '';
+  for (const s of sentences) {
+    const next = out ? `${out} ${s}` : s;
+    if (Buffer.byteLength(next) > max) break;
+    out = next;
+  }
+  return out || (max > 1 ? shorten(sentences[0], max) : '');
 }
 
 function shorten(text, max) {
