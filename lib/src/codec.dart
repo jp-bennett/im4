@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -74,6 +75,22 @@ class Im4Codec {
   static const int _dimensionModeMedium64 = 2;
   static const int _dimensionModeExtended = 3;
   static const int _coordinateOverscanMax = 16;
+
+  /// The most figures in a document with its repeats expanded, counting
+  /// groups and the figures in them.
+  static const int maxFigures = 4096;
+
+  /// The most path points in a document with its repeats expanded.
+  static const int maxPathPoints = 16384;
+
+  /// The most UTF-8 bytes of text in a document with its repeats expanded.
+  static const int maxTextBytes = 16384;
+
+  /// The most pixels in all raster layers of a document: four full canvases.
+  static const int maxRasterPixels = 262144;
+
+  /// The most groups around a figure.
+  static const int maxGroupDepth = 8;
 
   const Im4Codec();
 
@@ -441,6 +458,7 @@ class Im4Codec {
     var currentTextFont = Im4TextFont.regular;
     final figures = <Im4Figure>[];
     final history = <Im4Figure>[];
+    final size = _DocumentSize(Im4InvalidPayloadException.new);
 
     void addFigure(Im4Figure figure) {
       _validateFigure(figure, width, height, paletteProfile, palette.length);
@@ -483,6 +501,7 @@ class Im4Codec {
           }
           final dx = _zigZagDecode(reader.readBits(xBits + 1));
           final dy = _zigZagDecode(reader.readBits(yBits + 1));
+          size.add(history.last);
           final repeated = history.last
               .translated(dx, dy)
               .withStyle(currentStyle);
@@ -496,6 +515,7 @@ class Im4Codec {
           final shortBits = _deltaWidths[reader.readBits(2)];
           final dx = _zigZagDecode(reader.readBits(shortBits));
           final dy = _zigZagDecode(reader.readBits(shortBits));
+          size.add(history.last);
           final repeated = history.last
               .translated(dx, dy)
               .withStyle(currentStyle);
@@ -505,6 +525,7 @@ class Im4Codec {
             reader,
             currentStyle,
             history: history,
+            size: size,
             width: width,
             height: height,
             xBits: xBits,
@@ -535,6 +556,7 @@ class Im4Codec {
             yBits: yBits,
             scalarBits: scalarBits,
           );
+          size.add(figure);
           addFigure(figure);
       }
     }
@@ -2050,6 +2072,7 @@ class Im4Codec {
     _V4BitReader reader,
     Im4Style style, {
     required List<Im4Figure> history,
+    required _DocumentSize size,
     required int width,
     required int height,
     required int xBits,
@@ -2062,8 +2085,10 @@ class Im4Codec {
     required int textFontSize,
     required Im4TextFont textFont,
   }) {
-    _V4ExtendedReadResult one(Im4Figure figure) =>
-        _V4ExtendedReadResult(style: style, figures: <Im4Figure>[figure]);
+    _V4ExtendedReadResult one(Im4Figure figure) {
+      size.add(figure);
+      return _V4ExtendedReadResult(style: style, figures: <Im4Figure>[figure]);
+    }
 
     final subop = reader.readBits(_extBits);
     switch (subop) {
@@ -2207,10 +2232,11 @@ class Im4Codec {
           dx = _zigZagDecode(reader.readBits(xBits + 1));
           dy = _zigZagDecode(reader.readBits(yBits + 1));
         }
-        return one(
-          history[history.length - distance]
-              .translated(dx, dy)
-              .withStyle(style),
+        final source = history[history.length - distance];
+        size.add(source);
+        return _V4ExtendedReadResult(
+          style: style,
+          figures: <Im4Figure>[source.translated(dx, dy).withStyle(style)],
         );
       case _extRepeatColorRun:
         if (history.isEmpty) {
@@ -2242,23 +2268,23 @@ class Im4Codec {
                 ? style.copyWith(strokeColor: color)
                 : style.copyWith(fillColor: color);
           }
+          size.add(previous);
           final figure = previous.translated(dx, dy).withStyle(currentRunStyle);
           figures.add(figure);
           previous = figure;
         }
         return _V4ExtendedReadResult(style: currentRunStyle, figures: figures);
       case _extDotRun:
-        return _V4ExtendedReadResult(
-          style: style,
-          figures: _readDotRun(
-            reader,
-            style,
-            width: width,
-            height: height,
-            xBits: xBits,
-            yBits: yBits,
-          ),
+        final dots = _readDotRun(
+          reader,
+          style,
+          width: width,
+          height: height,
+          xBits: xBits,
+          yBits: yBits,
         );
+        dots.forEach(size.add);
+        return _V4ExtendedReadResult(style: style, figures: dots);
       case _extPathOrthogonal:
         return one(
           _readOrthogonalPath(
@@ -2332,6 +2358,7 @@ class Im4Codec {
           yBits: yBits,
           scalarBits: scalarBits,
         );
+        size.add(textFigure);
         return _V4ExtendedReadResult(
           style: style,
           textAlign: textFigure.align,
@@ -2356,6 +2383,7 @@ class Im4Codec {
           ),
         );
       case _extGroup:
+        size.enterGroup();
         final count = reader.readCompactUint() + 1;
         var nestedStyle = style;
         var nestedTextAlign = textAlign;
@@ -2401,6 +2429,7 @@ class Im4Codec {
               }
               final dx = _zigZagDecode(reader.readBits(xBits + 1));
               final dy = _zigZagDecode(reader.readBits(yBits + 1));
+              size.add(nestedHistory.last);
               addNestedFigures(<Im4Figure>[
                 nestedHistory.last.translated(dx, dy).withStyle(nestedStyle),
               ]);
@@ -2413,6 +2442,7 @@ class Im4Codec {
               final shortBits = _deltaWidths[reader.readBits(2)];
               final dx = _zigZagDecode(reader.readBits(shortBits));
               final dy = _zigZagDecode(reader.readBits(shortBits));
+              size.add(nestedHistory.last);
               addNestedFigures(<Im4Figure>[
                 nestedHistory.last.translated(dx, dy).withStyle(nestedStyle),
               ]);
@@ -2421,6 +2451,7 @@ class Im4Codec {
                 reader,
                 nestedStyle,
                 history: nestedHistory,
+                size: size,
                 width: width,
                 height: height,
                 xBits: xBits,
@@ -2439,20 +2470,21 @@ class Im4Codec {
               nestedTextFont = result.textFont ?? nestedTextFont;
               addNestedFigures(result.figures);
             default:
-              addNestedFigures(<Im4Figure>[
-                _readFigure(
-                  nestedOpcode,
-                  reader,
-                  nestedStyle,
-                  width: width,
-                  height: height,
-                  xBits: xBits,
-                  yBits: yBits,
-                  scalarBits: scalarBits,
-                ),
-              ]);
+              final figure = _readFigure(
+                nestedOpcode,
+                reader,
+                nestedStyle,
+                width: width,
+                height: height,
+                xBits: xBits,
+                yBits: yBits,
+                scalarBits: scalarBits,
+              );
+              size.add(figure);
+              addNestedFigures(<Im4Figure>[figure]);
           }
         }
+        size.leaveGroup();
         return _V4ExtendedReadResult(
           style: style,
           figures: <Im4Figure>[Im4Group(figures: figures, style: style)],
@@ -2894,6 +2926,10 @@ class Im4Codec {
   void _validateDocument(Im4Document document) {
     if (!_isObjectMode(document.mode)) {
       throw const Im4InvalidInputException('Unsupported im4 mode');
+    }
+    final size = _DocumentSize(Im4InvalidInputException.new);
+    for (final figure in document.figures) {
+      size.add(figure);
     }
     if (document.width < 1 || document.width > 256) {
       throw const Im4InvalidInputException('Invalid v4 canvas width');
@@ -3504,6 +3540,62 @@ class _DecodedV4CanonicalDocument {
     required this.document,
     required this.contentBits,
   });
+}
+
+/// Counts what a document holds against the format's limits. A repeat copies
+/// figures without reading them again, so count before copying.
+class _DocumentSize {
+  final Im4CodecException Function(String message) _error;
+  int _figures = 0;
+  int _pathPoints = 0;
+  int _textBytes = 0;
+  int _rasterPixels = 0;
+  int _groupDepth = 0;
+
+  _DocumentSize(this._error);
+
+  /// Counts [figure] and, for a group, every figure in it.
+  void add(Im4Figure figure) {
+    if (!figure.visible) return;
+    if (figure is Im4Group) {
+      enterGroup();
+      figure.figures.forEach(add);
+      leaveGroup();
+      return;
+    }
+    _addFigure();
+    if (figure is Im4Path) {
+      _pathPoints += figure.points.length;
+      if (_pathPoints > Im4Codec.maxPathPoints) {
+        throw _error('im4 document has too many path points');
+      }
+    } else if (figure is Im4Text) {
+      _textBytes += utf8.encode(figure.text).length;
+      if (_textBytes > Im4Codec.maxTextBytes) {
+        throw _error('im4 document has too much text');
+      }
+    } else if (figure is Im4RasterLayer) {
+      _rasterPixels += figure.pixels.length;
+      if (_rasterPixels > Im4Codec.maxRasterPixels) {
+        throw _error('im4 document has too many raster pixels');
+      }
+    }
+  }
+
+  void enterGroup() {
+    if (++_groupDepth > Im4Codec.maxGroupDepth) {
+      throw _error('im4 groups are nested too deeply');
+    }
+    _addFigure();
+  }
+
+  void leaveGroup() => _groupDepth--;
+
+  void _addFigure() {
+    if (++_figures > Im4Codec.maxFigures) {
+      throw _error('im4 document has too many figures');
+    }
+  }
 }
 
 class _V4ExtendedReadResult {

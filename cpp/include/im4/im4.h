@@ -14,6 +14,15 @@ namespace im4
 // An absent colour, width or index.
 constexpr int32_t kNone = -1;
 
+// The most a document may hold with its repeats expanded; decode returns
+// Status::Invalid past any of them. Figures count groups and the figures in
+// them, and raster pixels are those of all layers together.
+constexpr size_t kMaxFigures = 4096;
+constexpr size_t kMaxPathPoints = 16384;
+constexpr size_t kMaxTextBytes = 16384;
+constexpr size_t kMaxRasterPixels = 262144;
+constexpr int kMaxGroupDepth = 8;
+
 enum class Mode : uint8_t { Vector, Mixed, Raster, Reserved };
 
 // In wire order.

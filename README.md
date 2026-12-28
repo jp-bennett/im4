@@ -236,6 +236,23 @@ command bits.
 In Meshtastic, a document travels in the `im4` field of a `PacketMedia`
 message on portnum 80 (`PACKET_MEDIA_APP`).
 
+## Limits (draft)
+
+A repeat copies a figure or a whole group without spending more bytes on it,
+so without limits a 20-byte document can ask for billions of figures. A
+document may hold at most, with its repeats expanded:
+
+| Limit | Most | Counts |
+| --- | --- | --- |
+| figures | 4096 | every figure, each group and the figures in it |
+| path points | 16384 | the points of all paths |
+| text bytes | 16384 | the text of all text figures, in UTF-8 |
+| raster pixels | 262144 | `width` × `height` of all raster layers, four full canvases |
+| nested groups | 8 | the groups around a figure |
+
+A decoder rejects a document past any limit as damaged input, and counts a
+copy before making it. An encoder refuses to write one.
+
 ## JavaScript
 
 `tool/build_js.sh` compiles the library with `dart compile js` into a single

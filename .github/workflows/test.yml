@@ -39,9 +39,11 @@ jobs:
           dart run tool/cpp_corpus.dart build/cpp_corpus
           dart run tool/cpp_corpus_text_extra.dart build/cpp_corpus_text_extra
           dart run tool/cpp_corpus_raster_extra.dart build/cpp_corpus_raster_extra
+          dart run tool/cpp_corpus_limits.dart build/cpp_corpus_limits
           node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus
           node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus_text_extra text
           node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus_raster_extra raster
+          node cpp/tools/conformance.mjs build/cpp/im4dump build/cpp_corpus_limits documents
       - uses: actions/upload-artifact@v4
         with:
           name: im4.js
