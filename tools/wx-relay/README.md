@@ -153,6 +153,15 @@ built against the draft.
   the polygon at 0.01 degree, SAME county codes and an area description when
   they fit, and the issuer as `NWS` and the office. A TEST warning has status
   `TEST`.
+- Hazards from NWS's tags: the strongest wind gust (km/h) and largest hail
+  (mm), how a tornado is known (possible, radar indicated, observed), and
+  the highest damage threat. No headline: clients build it from the fields.
+- `text`: the leading sentences of the NWS instructions, up to 160 bytes
+  ("Move to higher ground now!"). When the alert does not fit, the county
+  codes go first if there is a polygon (it already gives the area), then the
+  area description; only then does the text lose sentences, and last it is
+  dropped. Real tornado warnings showed why: the instructions ("TAKE COVER
+  NOW!") matter most when the alert is most urgent.
 - `alert_id` is derived from the NWS VTEC event (`id_source` `NWS_VTEC`), so
   every relay of a warning sends the same id; `revision` is the CAP sent
   time. Alerts without VTEC get an id from the first message the relay saw.
@@ -191,6 +200,14 @@ built against the draft.
   generated empty card that clears the map. Recorded just before updates
   stopped sending texts and before the AEAD size limit, so some radar cards
   are up to 230 bytes.
+- `samples/2024-04-30-lawton-replay/`: the evening of April 30, 2024 in
+  Lawton (17 NWS Norman warnings for Comanche County, 23:53–04:26Z: 6
+  tornado, 7 severe thunderstorm, 4 flash flood) replayed through
+  `--protocol alerts` in 5-minute steps: 26 alerts with updates, hazards
+  and instructions, one cancellation, and 39 radar layers from historical
+  radar. `source/` holds the NWS warnings and statements as archived by the
+  Iowa Environmental Mesonet; `make.mjs` regenerates the packets, fetching
+  the radar from IEM's archive. Every alert has status `EXERCISE`.
 - `samples/alerts-test-sequence/`: what `--protocol alerts` sends through
   a scripted TEST sequence (a tornado warning, its update, a second warning,
   the first one's cancellation, then the last one expiring), with synthetic

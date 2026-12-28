@@ -267,7 +267,7 @@ export class Relay {
       const card = await this.deps.makeRadar(mapped.map((t) => t.alert), status, { outlines, alertIds: mapped.map((t) => t.alertId) });
       await sender.sendMedia(card.media, undefined, card);
       this.radar = { last: status ? now : null, key, area: card.area };
-      const what = [status ? 'radar' : 'no radar', cardsOnly ? `${mapped.length} outline(s)` : `over ${mapped.length} warning(s)`].join(', ');
+      const what = [status ? 'radar' : 'no radar', outlines ? `${mapped.length} outline(s)` : `over ${mapped.length} warning(s)`].join(', ');
       log(`radar card: ${card.cells}x${card.cells}${card.detail && card.detail !== 'full' ? ` (${card.detail})` : ''}, ${what}, im4 ${card.bytes.length} B, ${this.alerts ? 'MapLayer' : 'PacketMedia'} ${card.media.length} B${status ? `, radar ${Math.round((now - status.generated) / 1000)} s old` : ''}`);
     } catch (e) {
       log(`radar card failed, will retry: ${e.message}`);

@@ -89,6 +89,43 @@
     ]
    },
    "hex": "0a4a0d07000000100118012a084275736866697265320541552d4557450036316b50025807620b89e3ffc202f58726ff887a6a0cb6d485a20bcadc6eff91f4018a0109427573682046697265"
+  },
+  {
+   "name": "hazards and text",
+   "input": {
+    "alertId": 2511271452,
+    "revision": 1798388400,
+    "status": 1,
+    "eventCode": "SVR",
+    "eventScheme": "SAME",
+    "severity": 2,
+    "issued": 1798387200,
+    "expiresAfter": 2700,
+    "areaSource": 1,
+    "decimals": 2,
+    "polygon": [
+     [
+      34.3,
+      -98.55
+     ],
+     [
+      34.42,
+      -98.45
+     ],
+     [
+      34.36,
+      -98.25
+     ]
+    ],
+    "language": "en",
+    "source": "NWS OUN",
+    "maxWindGustKmh": 97,
+    "maxHailSizeMm": 25,
+    "tornadoDetection": 2,
+    "damageThreat": 1,
+    "text": "For your protection move to an interior room on the lowest floor of a building."
+   },
+   "hex": "0aa0010d1cf6ae9510b0f5c4d90618012a03535652320453414d453802450036316b488c15500158026204cc35180b6a05fd99011428920102656eaa01074e5753204f554ec00161c80119d00102d80101e2014f466f7220796f75722070726f74656374696f6e206d6f766520746f20616e20696e746572696f7220726f6f6d206f6e20746865206c6f7765737420666c6f6f72206f662061206275696c64696e672e"
   }
  ],
  "layers": [
